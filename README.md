@@ -100,4 +100,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.1.0b1. 23 Python-Tests und 21 Node-Tests.
+Version 0.1.0. 23 Python-Tests und 21 Node-Tests.

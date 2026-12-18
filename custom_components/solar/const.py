@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.1.0b1"
+VERSION: Final = "0.1.0"
 SCAN_INTERVAL: Final = timedelta(seconds=30)
 
 PANEL_URL: Final = "solar"
