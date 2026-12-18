@@ -1,0 +1,314 @@
+// Tests der Rechenfunktionen für den Bereich PV. Aufruf:  node --test tests/*.mjs
+process.env.TZ = "Europe/Berlin";
+globalThis.HTMLElement = class {};
+globalThis.customElements = { get: () => undefined, define: () => {} };
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const m = await import("../custom_components/solar/frontend/solar-panel.js");
+
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+const HOUR = 3600e3;
+const T0 = new Date("2026-11-16T00:00:00+01:00").getTime();
+
+test("inverterStatus übersetzt die Codes von ZCS Azzurro und Sofar", () => {
+  assert.deepEqual(m.inverterStatus("2"), { code: 2, text: "Am Netz", fault: false, ok: true });
+  assert.equal(m.inverterStatus("0").text, "Wartet");
+  assert.equal(m.inverterStatus("4.0").fault, true);
+  assert.equal(m.inverterStatus("5").text, "Dauerhafter Fehler");
+  assert.equal(m.inverterStatus("9").text, "Code 9");
+  assert.equal(m.inverterStatus("Normalbetrieb").ok, true);
+  assert.equal(m.inverterStatus("Störung").fault, true);
+  assert.equal(m.inverterStatus("unavailable"), null);
+});
+
+test("median", () => {
+  assert.equal(m.median([3, 1, 2]), 2);
+  assert.equal(m.median([4, null, 1, 3, 2]), 2.5);
+  assert.equal(m.median([null]), null);
+});
+
+const layout = (strings) => ({
+  panels: Object.entries(strings).flatMap(([s, labels]) => labels.map((label) => ({ label, string: s === "-" ? null : s, entities: {} }))),
+  strings: Object.keys(strings).filter((s) => s !== "-").map((name) => ({ name, entities: {} })),
+});
+
+test("pvStrings: ein String gehört zu MPPT 1, sobald es MPPT 1 gibt", () => {
+  const one = layout({ A: ["A1", "A2"] });
+  assert.deepEqual(m.pvStrings(one, {}, { ent_mppt1_power: "sensor.pv_power" }), [{ name: "A", panels: ["A1", "A2"], mppt: 1 }]);
+  assert.equal(m.pvStrings(one, {}, {})[0].mppt, null);
+  // Spannung und Strom reichen auch
+  assert.equal(m.pvStrings(one, {}, { ent_mppt1_voltage: "v", ent_mppt1_current: "i" })[0].mppt, 1);
+});
+
+test("pvStrings: Zuordnung aus den Einstellungen, sonst zwei Strings auf zwei MPPTs", () => {
+  const two = layout({ A: ["A1"], B: ["B1"], "-": ["X"] });
+  const ent = { ent_mppt1_power: "p1", ent_mppt2_power: "p2" };
+  const set = m.pvStrings(two, { tigo_string_mppt1: "b", tigo_string_mppt2: "A" }, ent);
+  assert.deepEqual(set.map((s) => [s.name, s.mppt]), [["A", 2], ["B", 1], [null, null]]);
+  // Ohne Einstellung und mit Paneelen ohne String: keine Annahme
+  assert.deepEqual(m.pvStrings(two, {}, ent).map((s) => s.mppt), [null, null, null]);
+  const clean = layout({ A: ["A1"], B: ["B1"] });
+  assert.deepEqual(m.pvStrings(clean, {}, ent).map((s) => s.mppt), [1, 2]);
+});
+
+test("pvGridPlace: ohne Anordnung je String eigene Zeilen, umgebrochen nach cols", () => {
+  const pos = m.pvGridPlace([["A1", "A2", "A3"], ["B1"]], {}, 2);
+  assert.deepEqual(pos, { A1: [0, 0], A2: [0, 1], A3: [1, 0], B1: [2, 0] });
+  // 16 Optimierer an einem String: zwei Zeilen zu acht
+  const labels = Array.from({ length: 16 }, (_x, i) => `A${i + 1}`);
+  const sixteen = m.pvGridPlace([labels]);
+  assert.deepEqual([sixteen.A8, sixteen.A9, sixteen.A16], [[0, 7], [1, 0], [1, 7]]);
+});
+
+test("pvGridPlace: gespeicherte Plätze bleiben, Neue und Doppelte kommen darunter", () => {
+  const saved = { A1: [1, 3], A2: [1, 3], A3: [0, 0], weg: [5, 5], B1: "kaputt", B2: [-1, 0], B3: [0, 1.5] };
+  const pos = m.pvGridPlace([["A1", "A2", "A3"], ["B1", "B2", "B3"]], saved, 2);
+  assert.deepEqual(pos, { A1: [1, 3], A3: [0, 0], A2: [2, 0], B1: [3, 0], B2: [3, 1], B3: [4, 0] });
+  assert.equal(Object.hasOwn(pos, "weg"), false);
+  // Labels wie Eigenschaften von Objekten stören nicht
+  assert.deepEqual(m.pvGridPlace([["constructor"]], {}), { constructor: [0, 0] });
+});
+
+test("pvGridMove: verschieben, tauschen, Rand und Ursprung", () => {
+  const pos = { A1: [0, 0], A2: [0, 1], A3: [1, 0] };
+  assert.deepEqual(m.pvGridMove(pos, "A3", 1, 1), { A1: [0, 0], A2: [0, 1], A3: [1, 1] });
+  assert.deepEqual(m.pvGridMove(pos, "A1", 0, 1), { A1: [0, 1], A2: [0, 0], A3: [1, 0] });
+  // links vor das Raster (Spalte -1): alles rückt nach rechts
+  assert.deepEqual(m.pvGridMove(pos, "A2", 0, -1), { A1: [0, 1], A2: [0, 0], A3: [1, 1] });
+  // obere Zeile wird leer: alles rückt nach oben
+  assert.deepEqual(m.pvGridMove({ A1: [0, 0], A2: [1, 0] }, "A1", 1, 1), { A1: [0, 1], A2: [0, 0] });
+  assert.deepEqual(m.pvGridMove(pos, "X9", 3, 3), pos);
+  assert.deepEqual(pos, { A1: [0, 0], A2: [0, 1], A3: [1, 0] }, "Eingabe bleibt unverändert");
+});
+
+test("gridTrackAt: Spur unter dem Zeiger, Lücke halb und halb", () => {
+  const sizes = [50, 50, 50];
+  assert.equal(m.gridTrackAt(sizes, 10, -30), 0);
+  assert.equal(m.gridTrackAt(sizes, 10, 54), 0);
+  assert.equal(m.gridTrackAt(sizes, 10, 56), 1);
+  assert.equal(m.gridTrackAt(sizes, 10, 125), 2);
+  assert.equal(m.gridTrackAt(sizes, 10, 999), 2);
+});
+
+/** Drei Tage mit Stundenwerten. Sonne von 8 bis 16 Uhr, 300 W je Paneel zur Mittagszeit. */
+function scenario() {
+  const n = 72;
+  const sun = (b) => {
+    const hr = b % 24;
+    return hr >= 8 && hr < 16 ? Math.sin(((hr - 8 + 0.5) / 8) * Math.PI) : 0;
+  };
+  const base = Array.from({ length: n }, (_x, b) => 300 * sun(b));
+  const mk = (label, f = () => 1, minF = null) => ({
+    label, string: "A",
+    power: base.map((v, b) => v * f(b)),
+    powerMin: base.map((v, b) => (minF ? minF(b, v) : v * 0.9 * f(b))),
+    tempMax: base.map((v) => (v > 0 ? 20 + v / 30 : null)),
+  });
+  const panels = [
+    mk("A1"),
+    mk("A2", () => 1, (b, v) => ([10, 11, 35].includes(b) ? 0 : v * 0.9)), // Aussetzer in drei Stunden
+    mk("A3", (b) => (b % 24 >= 13 && b % 24 < 16 ? 0.5 : 1)), // nachmittags Schatten
+    mk("A4", () => 0.8), // dauerhaft schwächer
+    mk("A5"),
+  ];
+  const sumAt = (b) => panels.reduce((s, p) => s + p.power[b], 0);
+  const inv = Array.from({ length: n }, (_x, b) => sumAt(b) * 0.97);
+  return { t0: T0, step: HOUR, n, panels, strings: [{ name: "A", mppt: 1, panels: panels.map((p) => p.label), inv }], total: inv };
+}
+
+test("pvAnalysis: Energie je Tag, Verhältnis zum Median, Schatten, Aussetzer, Abgleich", () => {
+  const a = m.pvAnalysis(scenario());
+  assert.equal(a.days.length, 3);
+  const by = Object.fromEntries(a.panels.map((p) => [p.label, p]));
+  near(by.A4.ratio, 0.8);
+  assert.equal(by.A4.below, 3);
+  assert.equal(by.A4.validDays, 3);
+  near(by.A1.ratio, 1);
+  assert.deepEqual([by.A3.shade.from, by.A3.shade.to], [13, 16]);
+  near(by.A3.shade.ratio, 0.5);
+  assert.equal(by.A1.shade, null);
+  assert.equal(by.A2.dropouts, 3);
+  assert.equal(by.A1.dropouts, 0);
+  near(by.A1.tempMax, 20 + (300 * Math.sin((3.5 / 8) * Math.PI)) / 30);
+  const s = a.strings[0];
+  near(s.dev, 1 / 0.97 - 1);
+  near(a.tigoDays[0] * 0.97, a.invDays[0]);
+});
+
+test("pvFindings: dauerhaft schwächer, Schatten, Aussetzer, Abgleich, Ertrag", () => {
+  const a = m.pvAnalysis(scenario());
+  const f = m.pvFindings(a, { count: 2, minutes: 25 });
+  const titles = f.map((x) => x.title);
+  assert.ok(titles.includes("Der Wechselrichter meldete einen Fehler"));
+  assert.ok(titles.includes("Paneel A4 liefert dauerhaft weniger"));
+  assert.ok(titles.includes("Paneel A3 fällt zwischen 13 und 16 Uhr ab"));
+  assert.ok(titles.includes("Optimierer A2 meldet sich zeitweise nicht"));
+  assert.ok(titles.includes("Optimierer und Wechselrichter stimmen überein"));
+  assert.ok(titles.some((t) => t.startsWith("PV-Ertrag")));
+  assert.ok(!titles.includes("Alle Paneele liefern gleichmäßig"));
+  assert.ok(f.every((x) => ["warn", "good", "info"].includes(x.tone) && x.area === "PV"));
+  // A4 wird nicht zusätzlich als zeitweise verschattet gemeldet
+  assert.ok(!titles.some((t) => t.startsWith("Paneel A4 fällt")));
+});
+
+test("pvFindings: gleichmäßige Anlage, Verlust am Wechselrichter", () => {
+  const sc = scenario();
+  sc.panels = sc.panels.map((p) => ({ ...p, power: sc.panels[0].power, powerMin: sc.panels[0].powerMin }));
+  sc.strings[0].inv = sc.strings[0].inv.map((v) => v * 0.8);
+  const titles = m.pvFindings(m.pvAnalysis(sc)).map((x) => x.title);
+  assert.ok(titles.includes("Alle Paneele liefern gleichmäßig"));
+  assert.ok(titles.some((t) => t.startsWith("Am Wechselrichter kommt")));
+  assert.ok(!titles.some((t) => t.includes("Fehler")));
+});
+
+test("buildPvExport: vier Tabellen, Nachtzeilen entfallen, erster Teiltag ohne Zähler", () => {
+  const sc = scenario();
+  const t0 = T0 + 6 * HOUR; // der erste Tag liegt nur zum Teil im Zeitraum
+  const n = sc.n - 6;
+  const cut = (arr) => arr.slice(6);
+  const panels = sc.panels.map((p) => ({ label: p.label, string: "A", entities: { power: `sensor.panel_${p.label}_power` },
+    values: { power: cut(p.power), temperature: cut(p.tempMax) } }));
+  const analysis = m.pvAnalysis({ t0, step: HOUR, n, panels: panels.map((p) => ({ label: p.label, string: "A", power: p.values.power })),
+    strings: [{ name: "A", mppt: 1, panels: panels.map((p) => p.label), inv: cut(sc.total) }], total: cut(sc.total) });
+  const day = (i) => T0 + i * 24 * HOUR;
+  const built = m.buildPvExport({
+    version: "test", created: t0 + n * HOUR, t0, step: HOUR, n,
+    system: [{ name: "wr_pv_leistung_w", entity: "sensor.pv", unit: "W", values: cut(sc.total) }],
+    panels, analysis,
+    counters: { pv: { [day(0)]: 99, [day(1)]: 10.5 }, load: { [day(0)]: 50, [day(1)]: 20 } },
+    faultsByDay: { [day(1)]: 12 }, settings: { zuordnung: "A=MPPT 1" }, entities: { ent_pv_power: "sensor.pv" },
+  });
+  const lines = built.csv.replace(/^﻿/, "").trim().split("\r\n");
+  const tables = lines.filter((l) => l.startsWith("# tabelle:")).map((l) => l.slice(11));
+  assert.deepEqual(tables, ["anlage", "paneele", "tage_paneele", "tage_anlage"]);
+  const section = (name) => {
+    const i = lines.indexOf(`# tabelle: ${name}`);
+    const rest = lines.slice(i + 1);
+    const end = rest.findIndex((l) => l.startsWith("# tabelle:"));
+    return end < 0 ? rest : rest.slice(0, end);
+  };
+  // je Tag 8 Sonnenstunden x 5 Paneele; Nachtzeilen ohne Leistung und Temperatur fehlen
+  assert.equal(section("paneele").length - 1, 3 * 8 * 5);
+  assert.equal(built.panelRows, 120);
+  const days = section("tage_anlage");
+  assert.equal(days[0], "datum,wr_erzeugung_kwh,tigo_kwh,abweichung,wr_hausverbrauch_kwh,wr_netzbezug_kwh,wr_einspeisung_kwh,wr_fehler_min");
+  const first = days[1].split(",");
+  assert.equal(first[0], "2026-11-16");
+  assert.notEqual(first[1], "99"); // Zähler des Teiltags werden nicht benutzt
+  assert.equal(first[4], "");
+  const second = days[2].split(",");
+  assert.deepEqual([second[1], second[4], second[7]], ["10.5", "20", "12"]);
+  assert.equal(section("tage_paneele").length - 1, 3 * 5);
+  assert.ok(lines.some((l) => l === "# einstellung.zuordnung: A=MPPT 1"));
+});
+
+// Zeitleiste unter „Paneele jetzt“: 48 Stunden im 5-Minuten-Raster bis jetzt, wie im Panel
+const STEP = 300e3;
+const at = (text) => new Date(`${text}+01:00`).getTime();
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+/** Leistung der Anlage: hell zwischen from und to (Uhrzeit in Stunden), je Tag; sonst 4 W Standby. */
+function day48(now, light) {
+  const t1 = Math.ceil(now / STEP) * STEP;
+  const t0 = t1 - 48 * HOUR;
+  const vals = [];
+  for (let t = t0; t < t1; t += STEP) {
+    const d = new Date(t);
+    const hour = d.getHours() + d.getMinutes() / 60;
+    const [from, to] = light(d) || [99, 0];
+    vals.push(hour >= from && hour < to ? 1500 : 4);
+  }
+  return { t0, vals };
+}
+
+test("pvDayWindow: heute mit Licht, Fenster zu vollen Stunden und so lang wie gestern", () => {
+  const now = at("2026-11-20T13:20:00");
+  const { t0, vals } = day48(now, (d) => (d.getDate() === 19 ? [7 + 50 / 60, 16 + 35 / 60] : [8 + 10 / 60, 24]));
+  const win = m.pvDayWindow(vals, t0, STEP, now);
+  assert.equal(win.day, "today");
+  assert.equal(win.from, at("2026-11-20T07:00:00"));
+  assert.equal(win.to, at("2026-11-20T17:00:00"));
+  assert.equal(t0 + win.i0 * STEP, win.from);
+  assert.equal(win.last, vals.length - 1);
+  assert.equal(clock(t0 + win.last * STEP), "13:15");
+});
+
+test("pvDayWindow: vor dem ersten Licht der Tag davor; Standby zählt nicht", () => {
+  const now = at("2026-11-20T06:25:00");
+  const { t0, vals } = day48(now, (d) => (d.getDate() === 19 ? [7 + 50 / 60, 16 + 35 / 60] : null));
+  const win = m.pvDayWindow(vals, t0, STEP, now);
+  assert.equal(win.day, "yesterday");
+  assert.equal(win.from, at("2026-11-19T07:00:00"));
+  assert.equal(win.to, at("2026-11-19T17:00:00"));
+  assert.equal(clock(t0 + win.last * STEP), "16:55");
+  assert.equal(m.pvDayWindow(vals.map(() => 4), t0, STEP, now), null);
+  assert.equal(m.pvDayWindow(vals.map(() => null), t0, STEP, now), null);
+  assert.equal(m.pvDayWindow(null, t0, STEP, now), null);
+});
+
+test("pvDayWindow: am Tag der Zeitumstellung zählt die Uhrzeit", () => {
+  const now = new Date("2026-10-25T12:00:00+01:00").getTime(); // in der Nacht von 3 auf 2 Uhr zurückgestellt
+  const { t0, vals } = day48(now, (d) => (d.getDate() === 24 ? [8, 18] : [8 + 10 / 60, 24]));
+  const win = m.pvDayWindow(vals, t0, STEP, now);
+  assert.equal(clock(win.from), "08:00");
+  assert.equal(clock(win.to), "18:00");
+  assert.equal(win.to - win.from, 10 * HOUR);
+});
+
+test("pvDayIndex: Stelle auf der Zeitleiste zum Raster, begrenzt auf die Werte", () => {
+  const now = at("2026-11-20T13:20:00");
+  const { t0, vals } = day48(now, (d) => (d.getDate() === 19 ? [7 + 50 / 60, 16 + 35 / 60] : [8 + 10 / 60, 24]));
+  const win = m.pvDayWindow(vals, t0, STEP, now);
+  assert.equal(m.pvDayIndex(win, t0, STEP, 0), win.i0);
+  assert.equal(m.pvDayIndex(win, t0, STEP, -0.2), win.i0);
+  assert.equal(clock(t0 + m.pvDayIndex(win, t0, STEP, 0.5) * STEP), "12:00");
+  assert.equal(clock(t0 + m.pvDayIndex(win, t0, STEP, 0.52) * STEP), "12:10");
+  // nach jetzt gibt es noch nichts: der letzte Wert
+  assert.equal(m.pvDayIndex(win, t0, STEP, 0.9), win.last);
+  assert.equal(m.pvDayIndex(win, t0, STEP, 1.5), win.last);
+});
+
+test("pvEnergy: Leistung im 5-Minuten-Raster zu kWh, Lücken zählen nicht", () => {
+  near(m.pvEnergy(new Array(12).fill(1200), 0, 11, STEP), 1.2);
+  near(m.pvEnergy([1200, null, 1200, 1200], 0, 3, STEP), 0.3);
+  near(m.pvEnergy([1200, 1200, 1200], 1, 1, STEP), 0.1);
+  near(m.pvEnergy([1200, 1200], 0, 9, STEP), 0.2);
+});
+
+test("pvTileReading zeigt auf den Kacheln Leistung, Spannung oder Strom", () => {
+  const p = { power: 287.4, vin: 34.56, current: 8.31 };
+  assert.deepEqual(m.pvTileReading(p), { value: 287.4, text: "287", unit: "W" });
+  assert.deepEqual(m.pvTileReading(p, "voltage_in"), { value: 34.56, text: "34,6", unit: "V" });
+  assert.deepEqual(m.pvTileReading(p, "current"), { value: 8.31, text: "8,3", unit: "A" });
+  assert.deepEqual(m.pvTileReading({ power: 0, vin: null }, "voltage_in"), { value: null, text: "–", unit: "V" });
+  assert.deepEqual(m.PV_TILE_METRICS.map((x) => x.label), ["W", "V", "A"]);
+});
+
+test("tabFromQuery: Reiter aus der Adresse, auch mit deutschem Namen", () => {
+  assert.equal(m.tabFromQuery("?tab=history"), "history");
+  assert.equal(m.tabFromQuery("?tab=Vergleich"), "compare");
+  assert.equal(m.tabFromQuery("?tab=auswertung"), "analysis");
+  assert.equal(m.tabFromQuery("?tab=pv"), null);
+  assert.equal(m.tabFromQuery(""), null);
+});
+
+test("Reiterleiste: vier Reiter, jeder mit eigenem Symbol", () => {
+  assert.deepEqual(m.TABS.map(([key]) => key), ["now", "history", "compare", "analysis"]);
+  const icons = m.TABS.map(([key]) => m.navIcon(key));
+  assert.ok(icons.every((svg) => svg.startsWith("<svg")));
+  assert.equal(new Set(icons).size, 4);
+});
+
+test("shiftDay und dayNav: Tage über die Zeitumstellung, Grenzen heute und erster Tag", () => {
+  const at = (iso) => new Date(iso).getTime();
+  const autumn = at("2026-10-25T00:00:00+02:00");
+  assert.equal(m.shiftDay(autumn, 1) - autumn, 25 * HOUR);
+  const now = at("2026-11-20T09:15:00+01:00");
+  const today = m.dayNav(null, null, now);
+  assert.equal(today.today, true);
+  assert.equal(today.next, false);
+  const first = m.dayNav(at("2026-11-18T00:00:00+01:00"), at("2026-11-18T00:00:00+01:00"), now);
+  assert.equal(first.prev, false);
+  assert.equal(first.next, true);
+});

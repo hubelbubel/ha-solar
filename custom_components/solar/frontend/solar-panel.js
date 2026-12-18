@@ -1,0 +1,3033 @@
+/*
+ * Solar – Panel für die Seitenleiste von Home Assistant.
+ * Reines JavaScript ohne Build-Schritt und ohne externe Abhängigkeiten, Design „Anthrazit & Gold“.
+ *
+ * Reiter (schwebende Leiste unten):
+ *   Jetzt      – was das Dach liefert, Kacheln je Optimierer (W/V/A, anordenbar wie auf dem Dach), Zeitleiste, Kennwerte
+ *   Verlauf    – Anlage (Wechselrichter gegen Optimierer, Spannung, Strom) oder einzelne Paneele, 24 h bis 7 Tage
+ *   Vergleich  – Wechselrichter und Optimierer je String, Ertrag je Paneel
+ *   Auswertung – die letzten 7 Tage und Export
+ * Oben im Kopf der gezeigte Tag: Tageswerte und Verläufe folgen ihm, Live-Werte bleiben live.
+ *
+ * Die Rechenfunktionen stammen aus dem Energy Hub (bis 0.9) und sind hier mit Node getestet (tests/panel.test.mjs).
+ */
+
+const DOMAIN = "solar";
+const SVG_NS = "http://www.w3.org/2000/svg";
+// Paneele, die im Verlauf gleichzeitig farbig hervorgehoben werden können (Farben --p1 bis --p7)
+const PANEL_SLOTS = 7;
+const PV_INVERTER_KEYS = [
+  "ent_inv_status", "ent_mppt1_power", "ent_mppt1_voltage", "ent_mppt1_current", "ent_mppt2_power",
+  "ent_mppt2_voltage", "ent_mppt2_current", "ent_grid_frequency", "ent_pv_energy_today", "ent_pv_energy_total",
+  "ent_load_energy_today", "ent_load_energy_total", "ent_import_energy_today", "ent_import_energy_total",
+  "ent_export_energy_today", "ent_export_energy_total",
+];
+// Sensoren, deren Langzeitstatistik den ersten Tag mit Daten liefert
+const FIRST_DAY_KEYS = ["ent_pv_power", "ent_mppt1_power", "ent_pv_energy_total", "ent_mppt2_power"];
+const GAP_STATES = new Set(["unknown", "unavailable", "none", ""]);
+export const isGap = (raw) => raw === null || raw === undefined || GAP_STATES.has(String(raw).toLowerCase());
+
+/* ---------------------------------------------------------------- Helfer */
+
+const nf0 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const tfTime = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const tfShortDay = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
+
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const fmtW = (v) => (isNum(v) ? `${nf0.format(v)} W` : "–");
+const fmtKw = (v) => (!isNum(v) ? "–" : Math.abs(v) < 1000 ? `${nf0.format(v)} W` : `${nf1.format(v / 1000)} kW`);
+const fmtKwh = (v) => (isNum(v) ? `${nf1.format(v)} kWh` : "–");
+const fmtC = (v) => (isNum(v) ? `${nf1.format(v)} °C` : "–");
+const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// aus „am 17. November“ wird „17. November“, aus „heute“ wird „Heute“
+const nameOf = (word) => (word.startsWith("am ") ? word.slice(3) : cap(word));
+const PV_METRICS = [
+  { key: "power", label: "Leistung", unit: "Watt", fmt: (v) => fmtW(v) },
+  { key: "voltage_in", label: "Spannung", unit: "Volt", fmt: (v) => (isNum(v) ? `${nf1.format(v)} V` : "–") },
+  { key: "current", label: "Strom", unit: "Ampere", fmt: (v) => (isNum(v) ? `${new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v)} A` : "–") },
+  { key: "temperature", label: "Temperatur", unit: "°C", fmt: (v) => fmtC(v) },
+];
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+function s(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v !== null && v !== undefined) el.setAttribute(k, v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined) continue;
+    el.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+/** Erstes Raster der Ansicht „24 Stunden“: heute die letzten 24 Stunden, ein früherer Tag ab Mitternacht. */
+const dayFrom = (set) => Math.max(0, set.day === null
+  ? set.n - Math.round(86400e3 / set.step) : Math.round((set.day - set.t0) / set.step));
+
+/** Gruppe von Umschaltern; genau einer ist gedrückt. items: [[Wert, Text]] */
+function segmented(label, items, selected, onPick) {
+  const group = h("div", { class: "seg", role: "group", "aria-label": label });
+  for (const [value, text] of items) {
+    group.append(h("button", {
+      "aria-pressed": String(value === selected),
+      onclick: (e) => {
+        for (const b of group.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+        onPick(value);
+      },
+    }, text));
+  }
+  return group;
+}
+
+function niceTicks(min, max, count = 4) {
+  if (!(max > min)) return [min];
+  const raw = (max - min) / count;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((st) => st >= raw) || raw;
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-6; v += step) {
+    ticks.push(Math.round(v * 1e6) / 1e6);
+  }
+  return ticks;
+}
+
+/* ------------------------------------------------------------------ Tage */
+
+/** Mitternacht (Ortszeit) des Tages, in den ms fällt. */
+export function midnightOf(ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Mitternacht k Tage nach dem Tag von day (k < 0: davor). Tage mit Zeitumstellung haben 23 oder 25 Stunden. */
+export function shiftDay(day, k) {
+  const d = new Date(midnightOf(day));
+  d.setDate(d.getDate() + k);
+  return d.getTime();
+}
+
+/**
+ * Zeitfenster für Verläufe und Tageswerte. day: Mitternacht des gewählten Tages, null für heute.
+ * Heute endet das Fenster jetzt (auf das Raster aufgerundet) und reicht hours zurück.
+ * Ein früherer Tag endet um Mitternacht danach und umfasst hours / 24 ganze Kalendertage.
+ * Liefert { t0, t1, n } mit n Rastern der Breite step.
+ */
+export function dayWindow(day, hours, step, now) {
+  if (day === null) {
+    const t1 = Math.ceil(now / step) * step;
+    return { t0: t1 - hours * 3600e3, t1, n: Math.round((hours * 3600e3) / step) };
+  }
+  const t1 = shiftDay(day, 1);
+  const t0 = shiftDay(day, 1 - Math.max(1, Math.round(hours / 24)));
+  return { t0, t1, n: Math.round((t1 - t0) / step) };
+}
+
+/** „heute“, „gestern“ oder „am 17. November“ (kurz „am 17.11.“); in einem anderen Jahr mit Jahreszahl. */
+export function dayWord(day, now, short = false) {
+  const k = Math.round((midnightOf(now) - midnightOf(day)) / 86400e3);
+  if (k === 0) return "heute";
+  if (k === 1) return "gestern";
+  const d = new Date(day);
+  const opts = short ? { day: "numeric", month: "numeric" } : { day: "numeric", month: "long" };
+  if (d.getFullYear() !== new Date(now).getFullYear()) opts.year = "numeric";
+  return `am ${new Intl.DateTimeFormat("de-DE", opts).format(d)}`;
+}
+
+/**
+ * Zustand der Tagesleiste. day: Mitternacht des gewählten Tages, null für heute.
+ * first: Mitternacht des ersten Tages mit Daten, null solange unbekannt.
+ * Zurück geht es bis zum ersten Tag, vor bis heute.
+ */
+export function dayNav(day, first, now) {
+  const today = midnightOf(now);
+  const d = day === null ? today : Math.min(midnightOf(day), today);
+  const k = Math.round((today - d) / 86400e3);
+  const date = new Date(d);
+  const opts = { weekday: "long", day: "numeric", month: "long" };
+  if (date.getFullYear() !== new Date(now).getFullYear()) opts.year = "numeric";
+  return {
+    label: new Intl.DateTimeFormat("de-DE", opts).format(date),
+    rel: k === 0 ? "Heute" : k === 1 ? "Gestern" : `vor ${k} Tagen`,
+    today: k === 0,
+    prev: first === null || d > midnightOf(first),
+    next: k > 0,
+  };
+}
+
+/* ---------------------------------------------------------------- Export */
+
+/**
+ * Zeitgewichteter Mittelwert je Raster. Home Assistant speichert nur Änderungen,
+ * deshalb gilt ein Wert so lange, bis der nächste kommt. Zeiten ohne gültigen
+ * Wert (unbekannt, nicht verfügbar) zählen nicht mit.
+ * rows: [[Millisekunden, Rohzustand]] aufsteigend; tEnd: bis wann Daten vorliegen.
+ */
+export function stepSeries(rows, t0, step, n, tEnd, toNumber = Number) {
+  const out = new Array(n).fill(null);
+  const read = (raw) => {
+    if (isGap(raw)) return null;
+    const v = toNumber(raw);
+    return Number.isFinite(v) ? v : null;
+  };
+  let i = 0;
+  let value = null;
+  while (i < rows.length && rows[i][0] <= t0) value = read(rows[i++][1]);
+  for (let b = 0; b < n; b++) {
+    const start = t0 + b * step;
+    const end = Math.min(start + step, tEnd);
+    if (end <= start) break;
+    let cursor = start;
+    let area = 0;
+    let covered = 0;
+    while (i < rows.length && rows[i][0] < end) {
+      const t = rows[i][0];
+      if (value !== null) {
+        area += value * (t - cursor);
+        covered += t - cursor;
+      }
+      cursor = t;
+      value = read(rows[i++][1]);
+    }
+    if (value !== null) {
+      area += value * (end - cursor);
+      covered += end - cursor;
+    }
+    if (covered > 0) out[b] = area / covered;
+  }
+  return out;
+}
+
+/** Textzustand am Ende jedes Rasters. */
+export function stepText(rows, t0, step, n, tEnd) {
+  const out = new Array(n).fill(null);
+  let i = 0;
+  let value = null;
+  for (let b = 0; b < n; b++) {
+    const start = t0 + b * step;
+    if (start >= tEnd) break;
+    const end = Math.min(start + step, tEnd);
+    while (i < rows.length && rows[i][0] <= end) {
+      const raw = rows[i++][1];
+      value = isGap(raw) ? null : String(raw);
+    }
+    out[b] = value;
+  }
+  return out;
+}
+
+/** Für Ein/Aus-Zustände: Anteil der Zeit "on" (0 bis 1) und Einschaltvorgänge je Raster. */
+export function stepBinary(rows, t0, step, n, tEnd) {
+  const share = stepSeries(rows, t0, step, n, tEnd, (raw) => (raw === "on" ? 1 : raw === "off" ? 0 : NaN));
+  const starts = share.map((v) => (v === null ? null : 0));
+  let prev = null;
+  for (const [t, raw] of rows) {
+    if (raw === "on" && prev === "off" && t > t0) {
+      const b = Math.floor((t - t0) / step);
+      if (b < n && starts[b] !== null) starts[b] += 1;
+    }
+    if (raw === "on" || raw === "off") prev = raw;
+  }
+  return { share, starts };
+}
+
+/**
+ * Zeitabschnitte, in denen ein Zustand aktiv ist, beschnitten auf t0 bis tEnd.
+ * began = der Abschnitt hat innerhalb des Zeitraums begonnen; open = er läuft bei tEnd noch.
+ * Kurze Ausfälle des Sensors (nicht verfügbar) trennen einen Abschnitt nicht.
+ */
+export function episodes(rows, isActive, t0, tEnd) {
+  const out = [];
+  let start = null;
+  for (const [t, raw] of rows) {
+    if (isGap(raw) || t >= tEnd) continue;
+    const active = Boolean(isActive(raw));
+    if (active && start === null) start = t;
+    else if (!active && start !== null) {
+      if (t > t0) out.push({ start: Math.max(start, t0), end: t, began: start > t0, open: false });
+      start = null;
+    }
+  }
+  if (start !== null) out.push({ start: Math.max(start, t0), end: tEnd, began: start > t0, open: true });
+  return out;
+}
+
+/** Ortszeit mit Zeitzonenversatz, z. B. 2026-11-16T12:05:00+01:00. */
+export function isoLocal(ms) {
+  const d = new Date(ms);
+  const p = (v, l = 2) => String(v).padStart(l, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off < 0 ? "-" : "+";
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    + `${sign}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+}
+
+export function csvCell(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number") return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : "";
+  const text = String(v);
+  return /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const fmtPct = (v) => (isNum(v) ? `${nf0.format(v * 100)} %` : "–");
+const fmtDur = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.round(min)} min`);
+
+/** Erstes und letztes Raster, das eine Zeile ab t mit der Dauer dur überdeckt. */
+function rowSpan(t, dur, t0, step) {
+  const a = Math.floor((t - t0) / step);
+  return [a, dur > step ? Math.ceil((t + dur - t0) / step) - 1 : a];
+}
+
+/**
+ * Verteilt Statistik-Zeilen [[Startzeit, Mittelwert, Dauer?]] auf ein festes Raster.
+ * Ist eine Zeile länger als das Raster (ein Stundenwert im 5-Minuten-Raster), gilt sie in jedem Raster, das sie überdeckt.
+ */
+export function rowsToGrid(rows, t0, step, n) {
+  const sum = new Array(n).fill(0);
+  const cnt = new Array(n).fill(0);
+  for (const [t, v, dur = 0] of rows) {
+    if (!isNum(v)) continue;
+    const [a, z] = rowSpan(t, dur, t0, step);
+    for (let b = Math.max(0, a); b <= Math.min(n - 1, z); b++) {
+      sum[b] += v;
+      cnt[b] += 1;
+    }
+  }
+  return sum.map((total, b) => (cnt[b] ? total / cnt[b] : null));
+}
+
+/**
+ * Zunahme eines Zählers je Raster als mittlere Leistung in Watt.
+ * rows: [[Beginn ms, Zunahme, Dauer?]] aus der Statistik (Typ "change"); factor rechnet in kWh um.
+ * Die Zunahme einer längeren Zeile verteilt sich gleichmäßig auf die überdeckten Raster.
+ */
+
+/* -------------------------------------------------------------------- PV */
+
+export const INVERTER_STATUS = {
+  0: "Wartet", 1: "Prüft", 2: "Am Netz", 3: "Notstrom", 4: "Behebbarer Fehler",
+  5: "Dauerhafter Fehler", 6: "Update", 7: "Selbstladung",
+};
+
+/** Status des Wechselrichters als Text; Codes 0 bis 7 werden übersetzt. fault = Fehlerzustand. */
+export function inverterStatus(raw) {
+  if (isGap(raw)) return null;
+  const text = String(raw).trim();
+  const code = /^\d+(\.0+)?$/.test(text) ? Number(text) : null;
+  if (code !== null) {
+    const name = INVERTER_STATUS[code];
+    return { code, text: name ?? `Code ${code}`, fault: code === 4 || code === 5, ok: code === 2 };
+  }
+  return { code: null, text, fault: /fehler|fault|error|störung/i.test(text), ok: /netz|grid|normal/i.test(text) };
+}
+
+export function median(values) {
+  const v = values.filter(isNum).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+/**
+ * Tigo-Strings mit ihren Paneelen und dem MPPT, an dem sie hängen.
+ * Zuordnung aus den Einstellungen (tigo_string_mppt1/2); ohne sie: ein einziger String
+ * gehört zu MPPT 1, zwei Strings bei zwei MPPTs in ihrer Reihenfolge.
+ */
+export function pvStrings(layout, settings = {}, entities = {}) {
+  const panels = layout?.panels || [];
+  const names = [];
+  for (const s of layout?.strings || []) if (!names.includes(s.name)) names.push(s.name);
+  for (const p of panels) if (p.string && !names.includes(p.string)) names.push(p.string);
+  const out = names.map((name) => ({ name, panels: panels.filter((p) => p.string === name).map((p) => p.label), mppt: null }));
+  const loose = panels.filter((p) => !p.string).map((p) => p.label);
+  if (loose.length) out.push({ name: null, panels: loose, mppt: null });
+  const has = (k) => Boolean(entities[`ent_mppt${k}_power`] || (entities[`ent_mppt${k}_voltage`] && entities[`ent_mppt${k}_current`]));
+  const wanted = [1, 2].map((k) => String(settings[`tigo_string_mppt${k}`] ?? "").trim().toLowerCase());
+  if (wanted.some(Boolean)) {
+    for (const s of out) {
+      const k = wanted.indexOf(String(s.name ?? "").toLowerCase());
+      if (s.name !== null && k >= 0) s.mppt = k + 1;
+    }
+  } else {
+    const named = out.filter((s) => s.name !== null && s.panels.length);
+    const all = out.filter((s) => s.panels.length);
+    if (all.length === 1 && has(1)) all[0].mppt = 1;
+    else if (named.length === 2 && all.length === 2 && has(1) && has(2)) [named[0].mppt, named[1].mppt] = [1, 2];
+  }
+  return out.filter((s) => s.panels.length);
+}
+
+/** So viele Kacheln stehen in einer Zeile, solange noch nichts angeordnet ist. */
+export const PV_GRID_COLS = 8;
+
+/**
+ * Platz jedes Optimierers im Raster „Paneele jetzt“ als [Zeile, Spalte], beides ab 0.
+ * groups: Labels je String. saved: gespeicherte Plätze {Label: [Zeile, Spalte]}.
+ * Gespeicherte Plätze bleiben, Labels, die es nicht mehr gibt, fallen weg. Neue Optimierer und
+ * solche auf einer schon belegten Zelle kommen unter die Anordnung, jeder String in eine neue Zeile.
+ */
+export function pvGridPlace(groups, saved = {}, cols = PV_GRID_COLS) {
+  const pos = {};
+  const taken = new Set();
+  const valid = (p) => Array.isArray(p) && p.length === 2 && p.every((x) => Number.isInteger(x) && x >= 0);
+  for (const label of groups.flat()) {
+    const p = saved && Object.hasOwn(saved, label) ? saved[label] : null;
+    if (!valid(p) || taken.has(`${p[0]},${p[1]}`)) continue;
+    pos[label] = [p[0], p[1]];
+    taken.add(`${p[0]},${p[1]}`);
+  }
+  let row = Object.values(pos).reduce((max, p) => Math.max(max, p[0] + 1), 0);
+  for (const labels of groups) {
+    const rest = labels.filter((label) => !Object.hasOwn(pos, label));
+    rest.forEach((label, i) => { pos[label] = [row + Math.floor(i / cols), i % cols]; });
+    row += Math.ceil(rest.length / cols);
+  }
+  return pos;
+}
+
+/**
+ * Setzt ein Paneel auf [Zeile, Spalte]; ist die Zelle belegt, tauschen die beiden die Plätze.
+ * -1 ist erlaubt (der freie Rand beim Anordnen). Danach beginnt das Raster wieder bei 0, 0.
+ */
+export function pvGridMove(pos, label, row, col) {
+  const out = Object.fromEntries(Object.entries(pos).map(([l, p]) => [l, [...p]]));
+  if (!Object.hasOwn(out, label)) return out;
+  const other = Object.keys(out).find((l) => l !== label && out[l][0] === row && out[l][1] === col);
+  if (other) out[other] = [...out[label]];
+  out[label] = [row, col];
+  const cells = Object.values(out);
+  const r0 = Math.min(...cells.map((p) => p[0]));
+  const c0 = Math.min(...cells.map((p) => p[1]));
+  for (const p of cells) {
+    p[0] -= r0;
+    p[1] -= c0;
+  }
+  return out;
+}
+
+/** Zeile oder Spalte eines CSS-Grids an der Stelle offset (px ab Rasteranfang); sizes: Spuren in px. */
+export function gridTrackAt(sizes, gap, offset) {
+  let edge = 0;
+  for (let i = 0; i < sizes.length; i++) {
+    edge += sizes[i];
+    if (offset < edge + gap / 2) return i;
+    edge += gap;
+  }
+  return sizes.length - 1;
+}
+
+/** Schwellen der PV-Auswertung. Setzungen dieses Projekts, siehe README. */
+export const PV_LIMITS = {
+  dayMinKwh: 0.15, // Tage, an denen das mittlere Paneel weniger liefert, zählen nicht
+  weakRatio: 0.9, // dauerhaft schwächer: unter 90 % des Medians ...
+  weakDayShare: 0.6, // ... an mindestens 60 % der Tage
+  shadeRatio: 0.8, // zeitweise schwächer: in einzelnen Stunden unter 80 %
+  shadeHourShare: 0.15, // nur Stunden mit mindestens 15 % der stärksten Stunde
+  evenRatio: 0.95, // gleichmäßig: alle Paneele mindestens 95 %
+  dropoutW: 1, // Paneel auf 0 W ...
+  dropoutOthersW: 20, // ... während die anderen im String mindestens 20 W lieferten
+  dropoutMinHours: 2,
+  hotC: 75,
+  matchDev: 0.06, // Optimierer und Wechselrichter stimmen überein bis 6 %
+  lossDev: 0.12, // auffällig, wenn am Wechselrichter über 12 % weniger ankommt
+  dayLitW: 20, // Zeitleiste: Licht, sobald die Anlage mehr als 20 W liefert
+};
+
+/**
+ * Fenster der Zeitleiste unter „Paneele jetzt“: der helle Teil von heute, vor dem ersten Licht der von gestern.
+ * total: Leistung der Anlage in W je Raster ab t0. Das Fenster beginnt und endet zu vollen Stunden.
+ * Heute reicht es mindestens so weit wie gestern das Licht, damit die Achse über den Tag stehen bleibt.
+ * Liefert { day: "today" | "yesterday", from, to, i0, last } oder null, wenn an beiden Tagen kein Licht war.
+ * i0 ist das erste Raster im Fenster, last das letzte mit einem Wert.
+ */
+export function pvDayWindow(total, t0, step, now, minW = PV_LIMITS.dayLitW) {
+  const n = total?.length ?? 0;
+  const midnight = (ms) => {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const clock = (ms) => {
+    const d = new Date(ms);
+    return d.getHours() * 60 + d.getMinutes();
+  };
+  // erste und letzte Minute mit Licht zwischen from und to, als Uhrzeit (Minuten ab Mitternacht)
+  const lit = (from, to) => {
+    let a = -1;
+    let b = -1;
+    for (let i = Math.max(0, Math.ceil((from - t0) / step)); i < n && t0 + i * step < to; i++) {
+      if (total[i] > minW) {
+        if (a < 0) a = i;
+        b = i;
+      }
+    }
+    if (a < 0) return null;
+    const end = clock(t0 + (b + 1) * step);
+    return [clock(t0 + a * step), end === 0 ? 1440 : end]; // Licht bis Mitternacht endet um 24 Uhr
+  };
+  const today = midnight(now);
+  const yesterday = midnight(today - 1);
+  const lt = lit(today, now);
+  const ly = lit(yesterday, today);
+  if (!lt && !ly) return null;
+  const base = lt ? today : yesterday;
+  const [a, b] = lt && ly ? [Math.min(lt[0], ly[0]), Math.max(lt[1], ly[1])] : lt || ly;
+  const from = new Date(base);
+  from.setHours(Math.floor(a / 60), 0, 0, 0);
+  const to = new Date(base);
+  to.setHours(Math.ceil(b / 60), 0, 0, 0);
+  const i0 = Math.max(0, Math.round((from.getTime() - t0) / step));
+  const end = Math.min(n, Math.round((to.getTime() - t0) / step));
+  let last = -1;
+  for (let i = i0; i < end; i++) if (isNum(total[i])) last = i;
+  if (last < 0) return null;
+  return { day: lt ? "today" : "yesterday", from: from.getTime(), to: to.getTime(), i0, last };
+}
+
+/** Was die Kacheln „Paneele“ zeigen können: Schlüssel der Optimierer-Sensoren, Knopf, Einheit. */
+export const PV_TILE_METRICS = [
+  { key: "power", label: "W", unit: "W" },
+  { key: "voltage_in", label: "V", unit: "V" },
+  { key: "current", label: "A", unit: "A" },
+];
+
+/**
+ * Wert einer Kachel: { value, text, unit } für die gewählte Messgröße.
+ * p: { power, vin, current } wie aus dem Zustand oder von der Zeitleiste.
+ */
+export function pvTileReading(p, metric = "power") {
+  const value = { power: p.power, voltage_in: p.vin, current: p.current }[metric] ?? null;
+  const unit = (PV_TILE_METRICS.find((m) => m.key === metric) || PV_TILE_METRICS[0]).unit;
+  if (!isNum(value)) return { value: null, text: "–", unit };
+  return { value, text: metric === "power" ? nf0.format(value) : nf1.format(value), unit };
+}
+
+/** Raster unter dem Finger; f ist die Stelle auf der Zeitleiste von 0 bis 1. Nie vor i0 und nie nach dem letzten Wert. */
+export function pvDayIndex(win, t0, step, f) {
+  const t = win.from + Math.min(1, Math.max(0, f)) * (win.to - win.from);
+  return Math.min(win.last, Math.max(win.i0, Math.floor((t - t0) / step)));
+}
+
+/** Energie in kWh aus der Leistung in W, Raster i0 bis einschließlich i1. */
+export function pvEnergy(vals, i0, i1, step) {
+  let kwh = 0;
+  for (let i = Math.max(0, i0); i <= i1 && i < vals.length; i++) if (isNum(vals[i])) kwh += (vals[i] * step) / 3.6e9;
+  return kwh;
+}
+
+/**
+ * Auswertung der Optimierer über einen Zeitraum, gedacht für Stundenwerte über 7 Tage.
+ * input: { t0, step, n,
+ *   panels: [{ label, string, power: [W], powerMin?: [W], tempMax?: [°C] }],
+ *   strings: [{ name, mppt, panels: [label], inv?: [W] }], total?: [W] }
+ * Liefert je Paneel, String und Tag die Energie und das Verhältnis zum Median im String.
+ */
+export function pvAnalysis({ t0, step, n, panels, strings = [], total = null }) {
+  const factor = step / 3.6e9;
+  const L = PV_LIMITS;
+  const dayOf = (b) => {
+    const d = new Date(t0 + b * step);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const days = [];
+  const dayIdx = new Array(n);
+  for (let b = 0; b < n; b++) {
+    const d = dayOf(b);
+    if (days.at(-1) !== d) days.push(d);
+    dayIdx[b] = days.length - 1;
+  }
+  const byLabel = new Map(panels.map((p) => [p.label, p]));
+  const sumDays = (arr) => {
+    const out = new Array(days.length).fill(null);
+    if (!arr) return out;
+    for (let b = 0; b < n; b++) {
+      if (!isNum(arr[b])) continue;
+      out[dayIdx[b]] = (out[dayIdx[b]] ?? 0) + arr[b] * factor;
+    }
+    return out;
+  };
+  const groups = strings.length ? strings : [{ name: null, mppt: null, panels: panels.map((p) => p.label) }];
+  const panelOut = [];
+  const stringOut = [];
+  for (const s of groups) {
+    const members = s.panels.map((label) => byLabel.get(label)).filter(Boolean);
+    const kwhDays = new Map(members.map((p) => [p.label, sumDays(p.power)]));
+    const med = days.map((_d, i) => median(members.map((p) => kwhDays.get(p.label)[i])));
+    const valid = med.map((m) => isNum(m) && m >= L.dayMinKwh);
+    // Energie je Stunde des Tages, nur an gültigen Tagen
+    const hourly = new Map(members.map((p) => {
+      const e = new Array(24).fill(0);
+      for (let b = 0; b < n; b++) {
+        if (valid[dayIdx[b]] && isNum(p.power[b])) e[new Date(t0 + b * step).getHours()] += p.power[b] * factor;
+      }
+      return [p.label, e];
+    }));
+    const medHour = Array.from({ length: 24 }, (_x, hr) => median(members.map((p) => hourly.get(p.label)[hr])) ?? 0);
+    const peakHour = Math.max(0, ...medHour);
+    for (const p of members) {
+      const kd = kwhDays.get(p.label);
+      let own = 0;
+      let ref = 0;
+      let validDays = 0;
+      let below = 0;
+      const ratios = days.map((_d, i) => {
+        if (!valid[i] || !isNum(kd[i])) return null;
+        own += kd[i];
+        ref += med[i];
+        validDays += 1;
+        const r = kd[i] / med[i];
+        if (r < L.weakRatio) below += 1;
+        return r;
+      });
+      // längster Abschnitt aufeinanderfolgender Stunden unter der Schwelle
+      let run = null;
+      let cur = null;
+      for (let hr = 0; hr < 24; hr++) {
+        const considered = peakHour > 0 && medHour[hr] >= L.shadeHourShare * peakHour;
+        const r = considered ? hourly.get(p.label)[hr] / medHour[hr] : null;
+        if (r !== null && r < L.shadeRatio) {
+          cur = cur ? { ...cur, to: hr + 1, own: cur.own + hourly.get(p.label)[hr], ref: cur.ref + medHour[hr] }
+            : { from: hr, to: hr + 1, own: hourly.get(p.label)[hr], ref: medHour[hr] };
+          if (!run || cur.to - cur.from > run.to - run.from) run = cur;
+        } else {
+          cur = null;
+        }
+      }
+      // Aussetzer: Paneel auf 0 W, während die anderen im String liefern
+      let dropouts = 0;
+      if (members.length >= 3) {
+        for (let b = 0; b < n; b++) {
+          const mine = (p.powerMin || p.power)[b];
+          if (!isNum(mine) || mine > L.dropoutW) continue;
+          const others = median(members.filter((q) => q !== p).map((q) => (q.powerMin || q.power)[b]));
+          if (isNum(others) && others >= L.dropoutOthersW) dropouts += 1;
+        }
+      }
+      const temps = (p.tempMax || []).filter(isNum);
+      panelOut.push({
+        label: p.label, string: s.name,
+        kwh: kd.reduce((sum, v) => sum + (v ?? 0), 0),
+        kwhDays: kd,
+        ratioDays: ratios,
+        ratio: ref > 0 ? own / ref : null,
+        validDays, below,
+        shade: run ? {
+          from: run.from, to: run.to, ratio: run.ref > 0 ? run.own / run.ref : null,
+          // Anteil am Median in den übrigen Stunden: liegt er hoch, erklärt der Schatten die Einbuße
+          outside: (() => {
+            let own2 = 0;
+            let ref2 = 0;
+            for (let hr = 0; hr < 24; hr++) {
+              if (hr >= run.from && hr < run.to) continue;
+              own2 += hourly.get(p.label)[hr];
+              ref2 += medHour[hr];
+            }
+            return ref2 > 0 ? own2 / ref2 : null;
+          })(),
+        } : null,
+        dropouts, dropoutMin: (dropouts * step) / 60000,
+        tempMax: temps.length ? Math.max(...temps) : null,
+      });
+    }
+    // Abgleich mit dem MPPT: nur Raster, in denen alle Optimierer des Strings und der MPPT einen Wert haben
+    let tigo = 0;
+    let inv = 0;
+    let covered = 0;
+    if (s.inv) {
+      for (let b = 0; b < n; b++) {
+        if (!isNum(s.inv[b]) || !members.length || members.some((p) => !isNum(p.power[b]))) continue;
+        tigo += members.reduce((sum, p) => sum + p.power[b], 0) * factor;
+        inv += Math.max(0, s.inv[b]) * factor;
+        covered += 1;
+      }
+    }
+    stringOut.push({
+      name: s.name, mppt: s.mppt ?? null, panels: members.length,
+      medDays: med, validDays: valid.filter(Boolean).length,
+      tigoKwh: covered ? tigo : null, invKwh: covered ? inv : null,
+      dev: covered && inv >= 1 ? tigo / inv - 1 : null,
+    });
+  }
+  const tigoDays = days.map((_d, i) => {
+    const vals = panelOut.map((p) => p.kwhDays[i]).filter(isNum);
+    return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
+  });
+  return { t0, step, n, days, panels: panelOut, strings: stringOut, tigoDays, invDays: total ? sumDays(total) : null };
+}
+
+const hourSpan = (from, to) => `zwischen ${from} und ${to} Uhr`;
+
+/**
+ * Auffälligkeiten bei der PV aus pvAnalysis. faults: { count, minutes } aus dem Status des Wechselrichters.
+ * Jede Aussage nennt ihre Zahlen; tone wie bei powerFindings.
+ */
+export function pvFindings(a, faults = null) {
+  const out = [];
+  if (!a) return out;
+  const L = PV_LIMITS;
+  const kwh = (v) => `${nf1.format(v)} kWh`;
+  const where = (p) => (p.string ? ` im String ${p.string}` : "");
+  if (faults && faults.count > 0) {
+    out.push({ tone: "warn", area: "PV", title: "Der Wechselrichter meldete einen Fehler",
+      text: `${faults.count}-mal, zusammen ${fmtDur(faults.minutes)}. Den genauen Fehlercode zeigt das Display oder die App des Wechselrichters.` });
+  }
+  const total = a.invDays?.some(isNum) ? a.invDays : a.tigoDays;
+  if (total.some(isNum)) {
+    const sum = total.reduce((x, y) => x + (y ?? 0), 0);
+    let best = 0;
+    total.forEach((v, i) => { if ((v ?? -1) > (total[best] ?? -1)) best = i; });
+    if (sum >= 0.5) {
+      out.push({ tone: "info", area: "PV", title: `PV-Ertrag ${kwh(sum)} in ${a.days.length} Tagen`,
+        text: `Bester Tag: ${tfShortDay.format(new Date(a.days[best]))} mit ${kwh(total[best])}. ${a.invDays?.some(isNum) ? "Gemessen am Wechselrichter." : "Summe der Optimierer."}` });
+    }
+  }
+  for (const s of a.strings) {
+    if (s.dev === null) continue;
+    const label = s.name ? `String ${s.name}` : "Optimierer";
+    const at = s.mppt ? `am MPPT ${s.mppt}` : "am Wechselrichter";
+    const numbers = `${label}: ${kwh(s.tigoKwh)} laut Tigo, ${kwh(s.invKwh)} ${at}.`;
+    if (Math.abs(s.dev) <= L.matchDev) {
+      out.push({ tone: "good", area: "PV", title: "Optimierer und Wechselrichter stimmen überein",
+        text: `${numbers} Das sind ${fmtPct(Math.abs(s.dev))} Unterschied, so viel kosten Optimierer und Kabel.` });
+    } else if (s.dev > L.lossDev) {
+      out.push({ tone: "warn", area: "PV", title: `Am Wechselrichter kommt ${fmtPct(1 - 1 / (1 + s.dev))} weniger an`,
+        text: `${numbers} Üblich sind wenige Prozent. Prüfe, ob alle Optimierer im richtigen String eingetragen sind und ob die Kabel in Ordnung sind.` });
+    } else if (s.dev < -L.matchDev) {
+      out.push({ tone: "info", area: "PV", title: "Der Wechselrichter misst mehr als die Optimierer",
+        text: `${numbers} Das passt, wenn Module ohne Optimierer im String hängen oder einzelne Optimierer kein Label haben.` });
+    } else {
+      out.push({ tone: "info", area: "PV", title: `Optimierer messen ${fmtPct(s.dev)} mehr als der Wechselrichter`,
+        text: `${numbers} Verluste in Optimierern und Kabeln erklären einen Teil davon.` });
+    }
+  }
+  // Fällt ein Paneel nur zu bestimmten Stunden ab und liegt sonst im Rahmen, ist es Schatten, nicht dauerhaft schwächer
+  const shadeOnly = (p) => p.shade && isNum(p.shade.outside) && p.shade.outside >= L.weakRatio;
+  const weak = a.panels
+    .filter((p) => p.validDays >= 3 && isNum(p.ratio) && p.ratio < L.weakRatio && p.below >= L.weakDayShare * p.validDays && !shadeOnly(p))
+    .sort((x, y) => x.ratio - y.ratio);
+  for (const p of weak.slice(0, 3)) {
+    out.push({ tone: "warn", area: "PV", title: `Paneel ${p.label} liefert dauerhaft weniger`,
+      text: `Im Mittel ${fmtPct(p.ratio)} des Medians${where(p)}, an ${p.below} von ${p.validDays} Tagen unter ${fmtPct(L.weakRatio)}. Mögliche Ursachen: Verschattung, Verschmutzung, ein Defekt am Modul oder am Optimierer.` });
+  }
+  const weakSet = new Set(weak.map((p) => p.label));
+  const shaded = a.panels
+    .filter((p) => p.shade && p.validDays >= 3 && !weakSet.has(p.label) && isNum(p.shade.ratio))
+    .sort((x, y) => x.shade.ratio - y.shade.ratio);
+  for (const p of shaded.slice(0, 3)) {
+    out.push({ tone: "warn", area: "PV", title: `Paneel ${p.label} fällt ${hourSpan(p.shade.from, p.shade.to)} ab`,
+      text: `In diesen Stunden ${fmtPct(p.shade.ratio)} des Medians${where(p)}, in den übrigen ${fmtPct(p.shade.outside)}, über den Tag ${fmtPct(p.ratio)}. Das sieht nach Schatten zu dieser Tageszeit aus, etwa von einem Baum, Kamin oder Nachbarhaus.` });
+  }
+  const dropped = a.panels.filter((p) => p.dropouts >= L.dropoutMinHours * (3.6e6 / a.step)).sort((x, y) => y.dropouts - x.dropouts);
+  for (const p of dropped.slice(0, 3)) {
+    const when = a.step >= 3600e3 ? `In ${p.dropouts} Stunden fiel er zeitweise` : `Zusammen ${fmtDur(p.dropoutMin)} lang fiel er`;
+    out.push({ tone: "warn", area: "PV", title: `Optimierer ${p.label} meldet sich zeitweise nicht`,
+      text: `${when} auf 0 W, während die anderen${where(p)} Strom lieferten. Das deutet auf eine abreißende Funkverbindung zum TAP oder einen Optimierer, der abschaltet.` });
+  }
+  for (const p of a.panels.filter((x) => isNum(x.tempMax) && x.tempMax >= L.hotC).sort((x, y) => y.tempMax - x.tempMax).slice(0, 2)) {
+    out.push({ tone: "warn", area: "PV", title: `Optimierer ${p.label} wurde ${nf0.format(p.tempMax)} °C heiß`,
+      text: "Optimierer sitzen hinter dem Modul. Ist es dort deutlich wärmer als bei den anderen, lohnt ein Blick auf Hinterlüftung und Montage." });
+  }
+  const rated = a.panels.filter((p) => p.validDays >= 3 && isNum(p.ratio));
+  if (rated.length >= 2 && !weak.length && !shaded.length && rated.every((p) => p.ratio >= L.evenRatio)) {
+    const low = rated.reduce((x, y) => (y.ratio < x.ratio ? y : x));
+    out.push({ tone: "good", area: "PV", title: "Alle Paneele liefern gleichmäßig",
+      text: `Das schwächste, ${low.label}, erreicht ${fmtPct(low.ratio)} des Medians seines Strings.` });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------- PV-Export */
+
+export const PV_EXPORT_RANGES = [
+  { hours: 24, step: 300e3, period: "5minute", label: "24 Stunden", detail: "ein Wert je 5 Minuten" },
+  { hours: 168, step: 300e3, period: "5minute", label: "7 Tage", detail: "ein Wert je 5 Minuten" },
+  { hours: 720, step: 3600e3, period: "hour", label: "30 Tage", detail: "ein Wert je Stunde" },
+];
+
+export const PV_PANEL_METRICS = [
+  ["power", "leistung_w"], ["voltage_in", "spannung_ein_v"], ["voltage_out", "spannung_aus_v"],
+  ["current", "strom_a"], ["temperature", "temperatur_c"], ["pwm", "pwm"],
+];
+
+/**
+ * CSV mit vier Tabellen, jede beginnt mit "# tabelle: name":
+ *   anlage        – Wechselrichter, MPPT und Summe der Optimierer je Raster
+ *   paneele       – eine Zeile je Raster und Paneel; Nachtzeilen ohne Werte entfallen
+ *   tage_paneele  – Ertrag je Tag und Paneel, Anteil am Median im String, Spitze, Temperatur, Aussetzer
+ *   tage_anlage   – Tageswerte des Wechselrichters und der Optimierer
+ * system: [{ name, entity, unit, values }]; panels: [{ label, string, values: { power: [...], ... } }]
+ * analysis: pvAnalysis über dasselbe Raster; counters: { pv, load, imp, exp } je Tag (Startzeit -> kWh)
+ */
+export function buildPvExport({ version, created, t0, step, n, system, panels, analysis, counters = {}, faultsByDay = {}, settings, entities }) {
+  const line = (cells) => cells.map(csvCell).join(",");
+  const filled = (b) => system.some((col) => col.values[b] !== null && col.values[b] !== undefined)
+    || panels.some((p) => Object.values(p.values).some((arr) => isNum(arr?.[b])));
+  let first = 0;
+  let last = n - 1;
+  while (first < n && !filled(first)) first++;
+  while (last >= first && !filled(last)) last--;
+  const rows = Math.max(0, last - first + 1);
+
+  const sysRows = [];
+  for (let b = first; b <= last; b++) sysRows.push(line([isoLocal(t0 + b * step), ...system.map((col) => col.values[b])]));
+  const panelRows = [];
+  for (let b = first; b <= last; b++) {
+    for (const p of panels) {
+      const vals = PV_PANEL_METRICS.map(([key]) => p.values[key]?.[b] ?? null);
+      const [power, , , , temp] = vals;
+      if (vals.every((v) => v === null) || (!(power > 0) && temp === null)) continue;
+      panelRows.push(line([isoLocal(t0 + b * step), p.label, p.string ?? "", ...vals]));
+    }
+  }
+  const dayRows = [];
+  const sysDayRows = [];
+  const date = (ms) => isoLocal(ms).slice(0, 10);
+  if (analysis) {
+    analysis.days.forEach((day, i) => {
+      for (const p of analysis.panels) {
+        const values = panels.find((x) => x.label === p.label)?.values || {};
+        let peak = null;
+        let hot = null;
+        for (let b = 0; b < n; b++) {
+          const d = new Date(t0 + b * step);
+          d.setHours(0, 0, 0, 0);
+          if (d.getTime() !== day) continue;
+          if (isNum(values.power?.[b])) peak = Math.max(peak ?? -Infinity, values.power[b]);
+          if (isNum(values.temperature?.[b])) hot = Math.max(hot ?? -Infinity, values.temperature[b]);
+        }
+        if (p.kwhDays[i] === null && peak === null) continue;
+        dayRows.push(line([date(day), p.label, p.string ?? "", p.kwhDays[i], p.ratioDays[i], peak, hot]));
+      }
+      // Der erste Tag liegt meist nur zum Teil im Zeitraum; die Zähler würden den ganzen Tag zählen
+      const partial = day < t0;
+      const count = (key) => (partial ? null : counters[key]?.[day] ?? null);
+      const tigo = analysis.tigoDays[i];
+      const inv = count("pv") ?? analysis.invDays?.[i] ?? null;
+      sysDayRows.push(line([date(day), inv, tigo, isNum(tigo) && inv > 0 ? tigo / inv - 1 : null,
+        count("load"), count("imp"), count("exp"), faultsByDay[day] ?? null]));
+    });
+  }
+  const meta = [
+    "Solar Export Photovoltaik",
+    `version: ${version}`,
+    `erstellt: ${isoLocal(created)}`,
+    `von: ${rows ? isoLocal(t0 + first * step) : ""}`,
+    `bis: ${rows ? isoLocal(Math.min(created, t0 + (last + 1) * step)) : ""}`,
+    `raster_sekunden: ${step / 1000}`,
+    "quelle: Langzeitstatistik von Home Assistant (Mittelwert je Raster); Status aus dem Verlauf",
+    "zeit: Beginn des Rasters in Ortszeit; zahlen mit Dezimalpunkt; leer = kein Wert",
+    "tabellen: anlage, paneele, tage_paneele, tage_anlage; jede beginnt mit '# tabelle: name'",
+    "anlage.tigo_*: Summe der Eingangsleistung der Optimierer; wr_*: Messwerte des Wechselrichters",
+    "paneele: Zeilen ohne Leistung und ohne Temperatur (Nacht) entfallen; pwm ist der Rohwert 0 bis 255",
+    "tage_paneele.anteil_am_median: Ertrag geteilt durch den Median der Paneele im selben String; leer an Tagen unter "
+      + `${String(PV_LIMITS.dayMinKwh).replace(".", ",")} kWh je Paneel`,
+    "tage_anlage.wr_erzeugung_kwh: Zähler des Wechselrichters, sonst aus der Leistung aufsummiert; abweichung = tigo / wr - 1",
+    "tage_anlage: liegt der erste Tag nur zum Teil im Zeitraum, ist er aus der Leistung aufsummiert und die übrigen Zähler bleiben leer",
+    ...Object.entries(settings || {}).map(([k, v]) => `einstellung.${k}: ${v ?? ""}`),
+    ...system.map((col) => `spalte.anlage.${col.name}: ${col.entity || "nicht hinterlegt"}${col.unit ? ` [${col.unit}]` : ""}`),
+    ...panels.map((p) => `paneel.${p.label}: string ${p.string ?? "–"}; ${Object.values(p.entities || {}).join(", ")}`),
+    ...Object.entries(entities || {}).map(([k, v]) => `quelle.${k}: ${v || "nicht hinterlegt"}`),
+  ];
+  const out = [
+    ...meta.map((m) => `# ${String(m).replace(/[\r\n]+/g, " ")}`),
+    "# tabelle: anlage", line(["zeit", ...system.map((col) => col.name)]), ...sysRows,
+    "# tabelle: paneele", line(["zeit", "paneel", "string", ...PV_PANEL_METRICS.map(([, name]) => name)]), ...panelRows,
+    "# tabelle: tage_paneele",
+    line(["datum", "paneel", "string", "ertrag_kwh", "anteil_am_median", "spitze_w", "temperatur_max_c"]), ...dayRows,
+    "# tabelle: tage_anlage",
+    line(["datum", "wr_erzeugung_kwh", "tigo_kwh", "abweichung", "wr_hausverbrauch_kwh", "wr_netzbezug_kwh", "wr_einspeisung_kwh", "wr_fehler_min"]),
+    ...sysDayRows,
+  ];
+  return { csv: `﻿${out.join("\r\n")}\r\n`, rows, panelRows: panelRows.length, days: sysDayRows.length };
+}
+
+/* ------------------------------------------------------------ Aussehen */
+
+/** Tokens von „Anthrazit & Gold“ (Abschrift aus MOVA Cockpit, design.ts), dunkel und hell. */
+export const TOKENS = `
+:host {
+  --ds-bg: #151412; --ds-surface: #1f1e1b; --ds-surface-2: #2a2925; --ds-surface-3: #353430;
+  --ds-line: rgba(255, 248, 235, 0.08); --ds-glass: rgba(42, 41, 37, 0.72);
+  --ds-text: #f5f2eb; --ds-text-2: #bdb7ab; --ds-text-3: #8d887e;
+  --ds-gold: #edc96e; --ds-gold-soft: rgba(237, 201, 110, 0.16); --ds-gold-text: #edc96e; --ds-on-gold: #1d1b16;
+  --ds-ok: #7cc59a; --ds-warn: #e9a95a; --ds-error: #e8735f; --ds-info: #8bb8dc;
+  --ds-radius-l: 24px; --ds-radius-m: 16px; --ds-radius-s: 12px; --ds-pill: 999px; --ds-gap: 12px;
+  --ds-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); --ds-blur: blur(18px) saturate(140%);
+  --ds-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+:host([hell]) {
+  --ds-bg: #f3efe6; --ds-surface: #fffdf8; --ds-surface-2: #ece6da; --ds-surface-3: #e0d9cb;
+  --ds-line: rgba(40, 34, 20, 0.1); --ds-glass: rgba(255, 253, 248, 0.78);
+  --ds-text: #1f1d19; --ds-text-2: #5c574d; --ds-text-3: #7a7468;
+  --ds-gold: #e2b54d; --ds-gold-soft: rgba(201, 150, 40, 0.16); --ds-gold-text: #8a6410; --ds-on-gold: #1f1d19;
+  --ds-ok: #2f8a57; --ds-warn: #b86a12; --ds-error: #c2412d; --ds-info: #2f6f9f;
+  --ds-shadow: 0 6px 20px rgba(60, 45, 15, 0.12);
+}
+`;
+
+/** Bausteine von Home Assistant (Menüknopf, Dialoge) auf die Tokens. */
+const HA_BRIDGE = `
+:host {
+  --primary-color: var(--ds-gold); --text-primary-color: var(--ds-on-gold);
+  --primary-background-color: var(--ds-bg); --secondary-background-color: var(--ds-surface-2);
+  --card-background-color: var(--ds-surface); --primary-text-color: var(--ds-text);
+  --secondary-text-color: var(--ds-text-2); --divider-color: var(--ds-line);
+}
+`;
+
+export const TABS = [["now", "Jetzt"], ["history", "Verlauf"], ["compare", "Vergleich"], ["analysis", "Auswertung"]];
+
+const NAV_ICON = {
+  now: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
+  history: '<path d="M4 19h16"/><path d="M4 15l4.5-5 3.5 3 6-7"/>',
+  compare: '<rect x="3.5" y="5" width="7" height="14" rx="1.5"/><rect x="13.5" y="9" width="7" height="10" rx="1.5"/>',
+  analysis: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
+};
+
+/** Linien-Icon eines Reiters (24×24, Strichstärke wie in Portier und Dimplex). */
+export function navIcon(id) {
+  return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICON[id] ?? ""}</svg>`;
+}
+
+/** Reiter aus der Adresse (?tab=verlauf oder ?tab=history), sonst null. */
+export function tabFromQuery(search) {
+  const raw = new URLSearchParams(search || "").get("tab");
+  if (!raw) return null;
+  const alias = { jetzt: "now", verlauf: "history", vergleich: "compare", auswertung: "analysis" };
+  const key = alias[raw.toLowerCase()] ?? raw.toLowerCase();
+  return TABS.some(([k]) => k === key) ? key : null;
+}
+
+const STYLE = `
+${TOKENS}
+${HA_BRIDGE}
+:host {
+  --ink: var(--ds-text); --ink-2: var(--ds-text-2); --ink-3: var(--ds-text-3);
+  --plane: var(--ds-bg); --surface: var(--ds-surface); --surface-2: var(--ds-surface-2);
+  --rule: var(--ds-line); --accent: var(--ds-gold); --radius: var(--ds-radius-l);
+  /* PV in Gold, Strings und MPPT kühl und warm, Warnung rot */
+  --c-pv: var(--ds-gold); --c-return: var(--ds-info); --c-store: #d9894f; --c-warn: var(--ds-error);
+  --p1: #8bb8dc; --p2: #e9a95a; --p3: #7cc59a; --p4: #edc96e; --p5: #e58fb0; --p6: #b5d36a; --p7: #a99be8;
+  display: flex; flex-direction: column; min-height: 100vh;
+  background: var(--plane); color: var(--ink);
+  font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif);
+  font-size: 15px; line-height: 1.45; -webkit-font-smoothing: antialiased;
+}
+:host([hell]) { --c-store: #b5612a; --p1: #2f6f9f; --p2: #b86a12; --p3: #2f8a57; --p4: #a07a12; --p5: #b3477a; --p6: #5d7f12; --p7: #6250d6; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--ds-gold); outline-offset: 2px; }
+a { color: var(--ds-gold-text); }
+
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: var(--header-height, 56px); padding: 0 12px;
+  background: var(--ds-glass); -webkit-backdrop-filter: var(--ds-blur); backdrop-filter: var(--ds-blur); color: var(--ink); }
+.bar h1 { flex: 1; margin: 0 0 0 8px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.bar .settings { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink-2); }
+.bar .settings:hover { background: var(--surface-2); }
+
+/* Gezeigter Tag im Kopf: Pfeile, Tag, „Heute“ */
+.daypick { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--ds-pill); background: var(--surface-2); }
+.day-step { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer; }
+.day-step svg { fill: currentColor; }
+.day-step:disabled { opacity: 0.3; cursor: default; }
+.day-label { display: grid; min-width: 6.5em; text-align: center; line-height: 1.15; }
+.day-label b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.day-label small { color: var(--ink-2); font-size: 11px; white-space: nowrap; }
+.day-today { min-height: 30px; padding: 0 12px; border: 0; border-radius: var(--ds-pill); background: var(--ds-gold-soft); color: var(--ds-gold-text); cursor: pointer; font-size: 13px; font-weight: 600; }
+.day-today:disabled { display: none; }
+
+.nav { position: sticky; bottom: 12px; z-index: 5; display: flex; gap: 4px; width: calc(100% - 24px); max-width: 560px; margin: 0 auto 12px; padding: 6px;
+  border: 1px solid var(--ds-line); border-radius: var(--ds-pill); background: var(--ds-glass);
+  -webkit-backdrop-filter: var(--ds-blur); backdrop-filter: var(--ds-blur); box-shadow: var(--ds-shadow); }
+.nav button { flex: 1 1 0; min-width: 0; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px;
+  border: 0; border-radius: var(--ds-pill); background: none; color: var(--ink-2); cursor: pointer; font-size: 14px; font-weight: 600; white-space: nowrap;
+  transition: background .25s var(--ds-ease), color .2s, flex-grow .25s var(--ds-ease); }
+.nav button svg { flex: none; }
+.nav button span { overflow: hidden; text-overflow: ellipsis; }
+.nav button:not([aria-selected="true"]) span { display: none; }
+.nav button[aria-selected="true"] { flex-grow: 4.6; background: var(--ds-gold); color: var(--ds-on-gold); }
+
+main { flex: 1; width: 100%; max-width: 1140px; margin: 0 auto; padding: 16px 24px 24px; }
+section { background: var(--surface); border-radius: var(--radius); padding: 20px 22px; }
+section + section { margin-top: 16px; }
+h2 { margin: 0 0 14px; font-size: 17px; font-weight: 600; letter-spacing: -0.005em; }
+h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.headline { margin: 2px 0 8px; font-size: 30px; line-height: 1.16; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
+.headline em { font-style: normal; color: var(--ds-gold-text); }
+.reason { margin: 0; color: var(--ink-2); font-size: 16px; max-width: 46em; }
+.note { margin: 12px 0 0; padding: 12px 14px; border-radius: var(--ds-radius-s); background: color-mix(in srgb, var(--ds-info) 13%, transparent); font-size: 14px; max-width: 46em; }
+.note.error { background: color-mix(in srgb, var(--ds-error) 13%, transparent); }
+.note a { color: inherit; font-weight: 600; }
+
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: var(--ds-pill); background: var(--surface-2); }
+.seg button { min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--ds-pill); background: none; color: var(--ink-2); cursor: pointer; font-size: 13px; font-weight: 600;
+  transition: background .25s var(--ds-ease), color .2s; }
+.seg button[aria-pressed="true"] { background: var(--ds-gold); color: var(--ds-on-gold); }
+.plain, .solid { min-height: 36px; padding: 0 14px; border-radius: var(--ds-pill); cursor: pointer; font-size: 13px; font-weight: 600;
+  transition: background .2s var(--ds-ease), transform .2s var(--ds-ease); }
+.plain { border: 1px solid var(--rule); background: var(--surface-2); }
+.plain[aria-pressed="true"] { background: var(--ds-gold-soft); color: var(--ds-gold-text); border-color: transparent; }
+.solid { border: 0; background: var(--ds-gold); color: var(--ds-on-gold); }
+.plain:active:not(:disabled), .solid:active:not(:disabled) { transform: scale(.97); }
+.plain:disabled, .solid:disabled { opacity: 0.45; cursor: default; }
+.head-info { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
+.head-info h2 { margin: 0; }
+button.info { flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid var(--rule); border-radius: 50%; background: var(--surface-2); cursor: pointer; font-size: 12px; font-style: italic; font-family: Georgia, serif; position: relative; }
+button.info::after { content: ""; position: absolute; inset: -9px; }
+button.info[aria-expanded="true"] { background: var(--ds-gold); border-color: var(--ds-gold); color: var(--ds-on-gold); }
+.foot { margin: 14px 0 0; color: var(--ink-2); font-size: 13px; max-width: 90ch; }
+.foot.info-text { margin: 0 0 14px; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--ds-gap); margin: 0; }
+.facts > div { min-width: 0; padding: 14px 16px; border-radius: var(--ds-radius-m); background: var(--surface-2); }
+.facts dt { color: var(--ink-2); font-size: 13px; }
+.facts dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; }
+.facts small { display: block; color: var(--ink-2); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+
+.sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sheet-head h2 { margin: 0; flex: 1; }
+.plot-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 14px 0 2px; font-size: 13px; color: var(--ink-2); }
+.plot-title b { color: var(--ink); font-weight: 600; font-size: 14px; }
+.key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.key i { width: 14px; height: 0; border-top: 2px solid currentColor; }
+.key span { color: var(--ink); }
+.s-ink { color: var(--ink); stroke: var(--ink); }
+.s-outdoor { color: var(--ink-2); stroke: var(--ink-2); }
+.s-pv { color: var(--c-pv); stroke: var(--c-pv); }
+.s-return { color: var(--c-return); stroke: var(--c-return); }
+.s-store { color: var(--c-store); stroke: var(--c-store); }
+.s-faint { color: color-mix(in srgb, var(--ink) 30%, transparent); stroke: color-mix(in srgb, var(--ink) 17%, transparent); }
+.s-p1 { color: var(--p1); stroke: var(--p1); } .s-p2 { color: var(--p2); stroke: var(--p2); }
+.s-p3 { color: var(--p3); stroke: var(--p3); } .s-p4 { color: var(--p4); stroke: var(--p4); }
+.s-p5 { color: var(--p5); stroke: var(--p5); } .s-p6 { color: var(--p6); stroke: var(--p6); }
+.s-p7 { color: var(--p7); stroke: var(--p7); }
+.k-pv { background: var(--c-pv); } .k-warn { background: var(--c-warn); }
+.plots { position: relative; }
+.plots.loading svg { opacity: 0.45; }
+.plots svg { display: block; width: 100%; overflow: visible; }
+.plots .grid { stroke: var(--rule); stroke-width: 1; }
+.plots .axis { stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1; }
+.plots .tick { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.plots .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plots .line.thin { stroke-width: 1.5; }
+.plots .line.dash { stroke-dasharray: 5 4; }
+.key i.dash, .tip .line.dash i { border-top-style: dashed; }
+.plots .fillarea { fill: currentColor; stroke: none; opacity: 0.16; }
+.cross { position: absolute; top: 0; bottom: 22px; width: 1px; background: var(--ink); opacity: 0.5; pointer-events: none; display: none; }
+.tip { position: absolute; top: 4px; z-index: 2; min-width: 190px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--ds-radius-s); background: var(--ds-surface-3); box-shadow: var(--ds-shadow); font-size: 13px; pointer-events: none; display: none; }
+.tip .when { color: var(--ink-2); margin-bottom: 6px; }
+.tip .line { display: flex; align-items: center; gap: 8px; }
+.tip .line i { width: 12px; border-top: 2px solid currentColor; }
+.tip .line b { margin-left: auto; padding-left: 14px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip .line span { color: var(--ink-2); }
+.empty { padding: 20px 0; color: var(--ink-2); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 10px 8px 0; text-align: right; border-top: 1px solid var(--rule); white-space: nowrap; }
+th { color: var(--ink-2); font-weight: 400; border-top: 0; }
+th:first-child, td:first-child { text-align: left; }
+
+.find { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; }
+.find h3 { margin: 0 0 6px; color: var(--ink-2); font-weight: 600; }
+.fitem { padding: 12px 0; border-top: 1px solid var(--rule); }
+.fitem b { font-weight: 600; }
+.fitem p { margin: 3px 0 0; font-size: 14px; max-width: 46ch; color: var(--ink-2); }
+.fitem .none { margin: 0; }
+.find > div:first-child .fitem b { color: var(--ds-warn); }
+
+/* ---- Kacheln je Optimierer ---- */
+.tiles { display: grid; gap: 16px; }
+.tile-group h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.tile-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+.tile {
+  --sel: transparent;
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  aspect-ratio: 4 / 5; padding: 6px 7px; overflow: hidden; cursor: pointer; text-align: left;
+  border: 1px solid var(--rule); border-radius: 10px;
+  /* Zellen eines Moduls angedeutet: dunkles Blau unter der Füllung */
+  background: linear-gradient(180deg, color-mix(in srgb, #2d3f5c 55%, var(--surface-2)), color-mix(in srgb, #1b2638 45%, var(--surface-2)));
+}
+:host([hell]) .tile { background: linear-gradient(180deg, #e8edf4, #d9e1ec); }
+.tile .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: color-mix(in srgb, var(--c-pv) 38%, transparent); transition: height 0.4s var(--ds-ease); }
+.tile span, .tile b { position: relative; }
+.tile span { font-size: 12px; color: var(--ink-2); }
+.tile b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tile.low { border-color: var(--c-warn); }
+.tile.off { border: 1px dashed var(--c-warn); }
+.tile[aria-pressed="true"] { border-color: var(--sel); box-shadow: inset 0 0 0 2px var(--sel); }
+.tile:hover { border-color: var(--ink-2); }
+.tile-grid { display: grid; gap: 6px; justify-content: start;
+  grid-template-columns: repeat(var(--cols), minmax(0, 76px)); grid-template-rows: repeat(var(--rows), auto); }
+.tile-grid .tile { container-type: inline-size; padding: 5px 6px; }
+.tile-grid .cell { aspect-ratio: 4 / 5; border-radius: 10px; visibility: hidden; pointer-events: none; }
+.tile-grid.arranging .cell { visibility: visible; border: 1px dashed var(--rule); }
+.tile-grid.arranging .tile { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tile-grid .tile.dragging { z-index: 3; cursor: grabbing; box-shadow: var(--ds-shadow); }
+.tile-grid .drop { z-index: 2; border: 2px solid var(--accent); border-radius: 10px; pointer-events: none; }
+.tile.striped::before, .tile-key i { background: hsl(calc(200 + var(--si, 0) * 100) 55% 55%); }
+.tile.striped::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; }
+.tile-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; color: var(--ink-2); font-size: 13px; }
+.tile-key span { display: inline-flex; align-items: center; gap: 6px; }
+.tile-key i { width: 14px; height: 3px; }
+.arrange-note { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 40em; }
+.tiles.past .tile .fill { transition: none; }
+.tile .u { font-size: inherit; }
+@container (max-width: 46px) { .tile span, .tile b { font-size: 10px; } }
+@container (max-width: 30px) { .tile .u { display: none; } }
+.daybar { margin-top: 14px; padding: 8px 10px 4px; border-radius: var(--ds-radius-s); background: var(--surface-2); cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.day-read { display: flex; align-items: baseline; gap: 8px; min-height: 20px; color: var(--ink-2); font-size: 13px; }
+.day-read b { color: var(--ds-gold-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-read small { margin-left: auto; font-size: 12px; text-align: right; }
+.day-plot { height: 70px; }
+.day-plot svg { display: block; overflow: visible; }
+.day-plot .area { fill: var(--c-pv); opacity: 0.24; }
+.day-plot .line { fill: none; stroke: var(--c-pv); stroke-width: 1.5; stroke-linejoin: round; }
+.day-plot .grid { stroke: var(--rule); stroke-width: 1; }
+.day-plot .axis { stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1; }
+.day-plot .tick { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.day-plot .now { fill: var(--c-pv); }
+.day-plot .cursor line { stroke: var(--ink); stroke-width: 1.5; }
+.day-plot .cursor circle { fill: var(--surface); stroke: var(--ink); stroke-width: 2; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 6px 0 4px; }
+.pick small { color: var(--ink-2); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip-head { margin: 0 2px 0 6px; color: var(--ink-2); font-size: 13px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; border: 1px solid var(--rule); border-radius: var(--ds-pill); background: transparent; cursor: pointer; font-size: 13px; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] { border-color: var(--ink-2); background: var(--surface-2); }
+.chip i { width: 10px; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 18%, transparent); }
+.chips .plain { min-height: 30px; }
+.cmp { overflow-x: auto; }
+.cmp table { min-width: 720px; }
+.rank-head { margin: 16px 0 2px; color: var(--ink-2); font-size: 13px; }
+.prank { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), auto); grid-auto-flow: column; gap: 0 40px; }
+.prow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 76px 50px; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); }
+.prow b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.prow small { color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.prow.weak small { color: var(--ds-warn); }
+.rank-bar { height: 12px; }
+.rank-bar i { display: block; height: 100%; min-width: 3px; border-radius: var(--ds-pill); }
+
+/* während ein anderer Tag lädt, stehen die alten Tageswerte blass da */
+.by-day { transition: opacity 0.2s; }
+:host([day-busy]) .by-day { opacity: 0.45; }
+
+/* ---- Export ---- */
+dialog { width: min(460px, calc(100vw - 32px)); padding: 22px 24px 20px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: var(--ds-shadow); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+dialog h2 { margin-bottom: 8px; font-size: 19px; }
+dialog p { margin: 0 0 14px; color: var(--ink-2); font-size: 14px; }
+dialog fieldset { margin: 0 0 16px; padding: 0; border: 0; display: grid; gap: 4px; }
+dialog legend { padding: 0; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+dialog label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; padding: 7px 0; cursor: pointer; }
+dialog input[type="radio"] { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--ds-gold); }
+.opt { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.opt .sub { color: var(--ink-2); }
+.dlg-status { min-height: 1.45em; color: var(--ink); }
+.dlg-status.error { color: var(--c-warn); }
+.dlg-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+
+@media (max-width: 900px) {
+  .find { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .prank { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
+}
+@media (max-width: 600px) {
+  main { padding: 12px 12px 20px; }
+  section { padding: 16px 14px; }
+  .bar { padding: 4px 8px 6px; }
+  .bar h1 { font-size: 18px; }
+  .headline { font-size: 23px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .facts > div { padding: 12px 14px; }
+  .facts dd { font-size: 19px; }
+  .tile-grid { gap: 4px; }
+  .tile-grid .tile { padding: 3px 4px; }
+  .day-label { min-width: 5.5em; }
+}
+@media (prefers-reduced-motion: reduce) { .by-day, .tile .fill, .nav button { transition: none; } }
+`;
+
+/* ------------------------------------------------------------------ Panel */
+
+class SolarPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._cfg = null; // { version, entities, settings }
+    this._day = null; // gezeigter Tag als Mitternacht, null für heute
+    this._firstDay = null; // erster Tag mit Daten, null solange unbekannt
+    this._tab = tabFromQuery(location.search) || this._savedTab() || "now";
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this.toggleAttribute("hell", hass?.themes?.darkMode === false);
+    if (!this._built) this._build();
+    if (this._menu) this._menu.hass = hass;
+    this._loadConfig();
+    this._queueRender();
+  }
+
+  set narrow(value) {
+    this._narrow = value;
+    if (this._menu) this._menu.narrow = value;
+  }
+
+  connectedCallback() {
+    this._clock = setInterval(() => this._queueRender(), 30000);
+    // ein früherer Tag ändert sich nicht mehr; nachgeladen wird nur heute
+    this._refresh = setInterval(() => { if (this._day === null && this._cfg) this._loadPv(); }, 5 * 60000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._clock);
+    clearInterval(this._refresh);
+    this._resize?.disconnect();
+  }
+
+  _savedTab() {
+    try {
+      return localStorage.getItem("solar-tab");
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  /* ------------------------------------------------------- Verbindung */
+
+  async _loadConfig() {
+    if (this._cfgAsked || !this._hass?.callWS) return;
+    this._cfgAsked = true;
+    try {
+      this._cfg = await this._hass.callWS({ type: `${DOMAIN}/config` });
+    } catch (err) {
+      this._cfgAsked = false;
+      this._fail(`Solar antwortet nicht: ${err?.message || err}`);
+      return;
+    }
+    this._snap = this._cfg; // entities und settings wie im Energy Hub
+    await this._loadPv(true);
+  }
+
+  async _call(type, data = {}) {
+    try {
+      await this._hass.callWS({ type: `${DOMAIN}/${type}`, ...data });
+    } catch (err) {
+      this._fail(`Das hat nicht geklappt: ${err?.message || err}`);
+    }
+  }
+
+  _fail(text) {
+    this.$.vFault.textContent = text;
+    this.$.vFault.hidden = false;
+  }
+
+  _navigate(event) {
+    event.preventDefault();
+    history.pushState(null, "", event.currentTarget.getAttribute("href"));
+    window.dispatchEvent(new CustomEvent("location-changed", { bubbles: true, composed: true }));
+  }
+
+  /* ------------------------------------------------------------ Aufbau */
+
+  _build() {
+    this._built = true;
+    const root = this.shadowRoot;
+    const settingsHref = `/config/integrations/integration/${DOMAIN}`;
+    const nav = (e) => this._navigate(e);
+    this.$ = {};
+    const $ = this.$;
+    this._menu = document.createElement("ha-menu-button");
+
+    // Gezeigter Tag im Kopf
+    const chevron = (d) => s("svg", { viewBox: "0 0 24 24", width: 22, height: 22, "aria-hidden": "true" }, s("path", { d }));
+    $.dayPrev = h("button", { class: "day-step", "aria-label": "Tag davor", title: "Tag davor", onclick: () => this._stepDay(-1) },
+      chevron("M15.41 16.58 10.83 12l4.58-4.59L14 6l-6 6 6 6z"));
+    $.dayNext = h("button", { class: "day-step", "aria-label": "Tag danach", title: "Tag danach", onclick: () => this._stepDay(1) },
+      chevron("M8.59 16.58 13.17 12 8.59 7.41 10 6l6 6-6 6z"));
+    $.dayLabel = h("b", {});
+    $.dayRel = h("small", {});
+    $.dayToday = h("button", { class: "day-today", onclick: () => this._setDay(null) }, "Heute");
+    const daypick = h("div", { class: "daypick", role: "group", "aria-label": "Gezeigter Tag" },
+      $.dayPrev, h("div", { class: "day-label", "aria-live": "polite" }, $.dayLabel, $.dayRel), $.dayNext, $.dayToday);
+    const gear = h("a", { class: "settings", href: settingsHref, onclick: nav, title: "Einstellungen", "aria-label": "Einstellungen" });
+    gear.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
+
+    this._buildPv(settingsHref, nav);
+
+    // Reiterleiste: schwebende Glasleiste unten, der gewählte Reiter als goldene Pille mit Namen
+    $.tabs = {};
+    for (const [key, label] of TABS) {
+      const btn = h("button", { role: "tab", "aria-selected": "false", "aria-label": label, onclick: () => this._showTab(key) });
+      btn.innerHTML = `${navIcon(key)}<span>${label}</span>`;
+      $.tabs[key] = btn;
+    }
+    const tablist = h("nav", {
+      class: "nav", role: "tablist", "aria-label": "Bereiche",
+      onkeydown: (e) => {
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (!step) return;
+        const keys = TABS.map(([key]) => key);
+        const next = keys[(keys.indexOf(this._tab) + step + keys.length) % keys.length];
+        this._showTab(next);
+        $.tabs[next].focus();
+      },
+    }, Object.values($.tabs));
+
+    root.append(
+      h("style", {}, STYLE),
+      h("header", { class: "bar" }, this._menu, h("h1", {}, "Solar"), daypick, gear),
+      $.panes.now, $.panes.history, $.panes.compare, $.panes.analysis,
+      tablist,
+      this._buildExportDialog(),
+    );
+
+    this._resize = new ResizeObserver(() => {
+      this._drawPv();
+      this._drawPvDay();
+    });
+    this._resize.observe($.vPlots);
+    this._resize.observe($.vDay);
+    this._renderDay();
+    this._showTab(this._tab);
+  }
+
+  _queueRender() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => {
+      this._raf = null;
+      this._renderDay();
+      this._renderPv();
+    });
+  }
+
+  /* ------------------------------------------------------------- Tage */
+
+  _renderDay() {
+    const $ = this.$;
+    if (!$?.dayLabel) return;
+    const now = Date.now();
+    const key = `${this._day}|${midnightOf(now)}|${this._firstDay}`;
+    if (key === this._dayKey) return;
+    this._dayKey = key;
+    const navi = dayNav(this._day, this._firstDay, now);
+    const short = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", month: "numeric" })
+      .format(new Date(this._day ?? now));
+    $.dayLabel.textContent = navi.today ? "Heute" : navi.rel === "Gestern" ? "Gestern" : short;
+    $.dayRel.textContent = navi.today ? short : navi.rel;
+    $.dayLabel.parentElement.title = navi.label;
+    $.dayPrev.disabled = !navi.prev;
+    $.dayNext.disabled = !navi.next;
+    $.dayToday.disabled = navi.today;
+    $.vRankHead.textContent = `Paneele ${dayWord(this._day ?? now, now)}`;
+  }
+
+  /** Zeigt einen anderen Tag, null ist heute. Live-Werte bleiben live; Tageswerte und Verläufe folgen dem Tag. */
+  _setDay(day) {
+    const next = day === null || day >= midnightOf(Date.now()) ? null : midnightOf(day);
+    if (next === this._day) return;
+    this._day = next;
+    this._pvWeek = null;
+    this._pvScrubEnd();
+    this._renderDay();
+    // kurz warten, damit schnelles Weiterklicken nicht jeden Tag einzeln lädt
+    this.toggleAttribute("day-busy", true);
+    clearTimeout(this._dayTimer);
+    this._dayTimer = setTimeout(() => {
+      this._dayTimer = null;
+      this._track(this._loadPv());
+    }, 250);
+    if (next !== null) this._loadFirstDay();
+  }
+
+  _stepDay(k) {
+    this._setDay(shiftDay(this._day ?? Date.now(), k));
+  }
+
+  /** Hält die Tageswerte blass, bis alle Ladevorgänge für den Tag fertig sind. */
+  async _track(promise) {
+    this._busy = (this._busy || 0) + 1;
+    this.toggleAttribute("day-busy", true);
+    try {
+      await promise;
+    } finally {
+      this._busy -= 1;
+      if (!this._busy && !this._dayTimer) this.removeAttribute("day-busy");
+    }
+  }
+
+  /**
+   * Erster Tag mit Daten, damit „Tag davor“ dort endet. Gefragt wird die Langzeitstatistik einiger Sensoren,
+   * erst je Monat, dann je Tag im ersten Monat; einmal, beim ersten Schritt zurück.
+   * Ohne Statistik gelten die zehn Tage, die der Recorder von sich aus aufhebt.
+   */
+  async _loadFirstDay() {
+    if (this._firstAsked || !this._cfg || !this._hass?.callWS) return;
+    this._firstAsked = true;
+    const cfg = this._cfg.entities;
+    const tigo = this._pvLayout?.panels?.[0]?.entities?.power;
+    const ids = [...new Set([...FIRST_DAY_KEYS.map((key) => cfg[key]), tigo].filter(Boolean))].slice(0, 4);
+    const earliest = async (t0, t1, period) => {
+      try {
+        const stats = await this._hass.callWS({
+          type: "recorder/statistics_during_period", start_time: new Date(t0).toISOString(),
+          end_time: new Date(t1).toISOString(), statistic_ids: ids, period, types: ["mean", "change"],
+        }) || {};
+        return Math.min(...ids.map((id) => (stats[id]?.length ? new Date(stats[id][0].start).getTime() : Infinity)));
+      } catch (_err) {
+        return Infinity;
+      }
+    };
+    const now = Date.now();
+    let first = Infinity;
+    if (ids.length) {
+      const month = await earliest(new Date(2000, 0, 1).getTime(), now, "month");
+      if (month < Infinity) {
+        const day = await earliest(month - 2 * 86400e3, Math.min(now, month + 35 * 86400e3), "day");
+        first = day < Infinity ? day : month;
+      }
+    }
+    this._firstDay = first < Infinity ? midnightOf(first) : shiftDay(now, -10);
+    this._renderDay();
+  }
+
+  /* ---------------------------------------------------------- Reiter */
+
+  _showTab(name) {
+    const $ = this.$;
+    this._tab = $.panes[name] ? name : "now";
+    try {
+      localStorage.setItem("solar-tab", this._tab);
+    } catch (_err) {
+      // ohne Speicher merkt sich das Panel den Reiter nur bis zum Neuladen
+    }
+    for (const [key, pane] of Object.entries($.panes)) pane.hidden = key !== this._tab;
+    for (const [key, btn] of Object.entries($.tabs)) {
+      btn.setAttribute("aria-selected", String(key === this._tab));
+      btn.tabIndex = key === this._tab ? 0 : -1;
+    }
+    // Adresse mitführen, damit ein Lesezeichen oder die Gesamtübersicht direkt hierher springt
+    const url = new URL(location.href);
+    if (url.searchParams.get("tab") !== this._tab) {
+      url.searchParams.set("tab", this._tab);
+      history.replaceState(history.state, "", url);
+    }
+    this._renderPv();
+    if (this._tab === "now") this._drawPvDay();
+    if (this._tab === "history") this._drawPv();
+    if (this._tab === "analysis") this._renderPvFindings();
+    window.scrollTo?.({ top: 0 });
+  }
+
+  /* --------------------------------------------------- Statistik, Verlauf */
+
+  /**
+   * Statistik als Zeilen [[Beginn, Wert, Dauer]] je Sensor; type ist "mean" oder "change".
+   * Home Assistant löscht die 5-Minuten-Werte zusammen mit dem Verlauf (von sich aus nach zehn Tagen),
+   * die Stundenwerte bleiben. Fehlen 5-Minuten-Werte am Anfang des Fensters, springen davor ganze Stunden ein.
+   */
+  async _statRows(ids, t0, t1, period, type) {
+    const fetch = async (list, p) => {
+      try {
+        return await this._hass.callWS({
+          type: "recorder/statistics_during_period", start_time: new Date(t0).toISOString(),
+          end_time: new Date(t1).toISOString(), statistic_ids: list, period: p, types: [type],
+        }) || {};
+      } catch (_err) {
+        return {};
+      }
+    };
+    const rows = (list, dur) => (list || []).filter((r) => isNum(r[type])).map((r) => [new Date(r.start).getTime(), r[type], dur]);
+    const fine = await fetch(ids, period);
+    const out = {};
+    for (const id of ids) out[id] = rows(fine[id], period === "5minute" ? 300e3 : 3600e3);
+    if (period !== "5minute") return out;
+    const firstAt = (id) => out[id][0]?.[0] ?? Infinity;
+    const late = ids.filter((id) => firstAt(id) > t0 + 3600e3);
+    if (!late.length) return out;
+    const coarse = await fetch(late, "hour");
+    for (const id of late) {
+      const until = Math.min(firstAt(id), t1);
+      out[id] = [...rows(coarse[id], 3600e3).filter(([t]) => t + 3600e3 <= until), ...out[id]];
+    }
+    return out;
+  }
+
+  /** Zahlenreihen aus der Statistik von Home Assistant, ersatzweise aus dem Verlauf. */
+  async _grids(ids, t0, t1, step, n, period) {
+    const out = {};
+    if (!ids.length) return out;
+    const stats = await this._statRows(ids, t0, t1, period, "mean");
+    for (const id of ids) {
+      out[id] = stats[id].length
+        ? rowsToGrid(stats[id], t0, step, n)
+        : stepSeries(await this._history(id, t0, t1), t0, step, n, Math.min(t1, Date.now()));
+    }
+    return out;
+  }
+
+  async _history(id, t0, t1) {
+    let hist;
+    try {
+      hist = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: new Date(t0).toISOString(), end_time: new Date(t1).toISOString(),
+        entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false,
+      });
+    } catch (_err) {
+      return []; // ohne Verlauf (Integration „history“ fehlt) bleibt die Reihe leer
+    }
+    return (hist?.[id] || []).map((r) => [((r.lu ?? r.lc) || 0) * 1000, r.s]);
+  }
+
+  _powerFactor(id) {
+    const unit = String(this._hass?.states?.[id]?.attributes?.unit_of_measurement || "").toLowerCase();
+    return { kw: 1000, mw: 1e6 }[unit] || 1;
+  }
+
+  _state(key) {
+    const id = this._cfg?.entities?.[key];
+    return id ? this._hass?.states?.[id] : undefined;
+  }
+
+  /** Tageswerte der Zähler (Erzeugung, Hausverbrauch, Bezug, Einspeisung) an einem früheren Tag, in kWh. */
+  async _pvCounters(day) {
+    const cfg = this._cfg.entities;
+    const ids = {
+      pv: cfg.ent_pv_energy_total || cfg.ent_pv_energy_today, load: cfg.ent_load_energy_total || cfg.ent_load_energy_today,
+      imp: cfg.ent_import_energy_total || cfg.ent_import_energy_today, exp: cfg.ent_export_energy_total || cfg.ent_export_energy_today,
+    };
+    const list = [...new Set(Object.values(ids).filter(Boolean))];
+    if (!list.length) return {};
+    let stats = {};
+    try {
+      stats = await this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: new Date(day).toISOString(),
+        end_time: new Date(shiftDay(day, 1)).toISOString(), statistic_ids: list, period: "day", types: ["change"],
+      }) || {};
+    } catch (_err) {
+      return {};
+    }
+    const out = {};
+    for (const [key, id] of Object.entries(ids)) {
+      const row = id ? stats[id]?.find((r) => isNum(r.change)) : null;
+      if (!row) continue;
+      const unit = String(this._hass.states?.[id]?.attributes?.unit_of_measurement || "").toLowerCase();
+      out[key] = row.change * ({ wh: 0.001, mwh: 1000 }[unit] || 1);
+    }
+    return out;
+  }
+
+  /** Aussagen in drei Spalten: fällt auf, läuft gut, zur Einordnung. */
+  _findingsNodes(list, foot) {
+    if (!list.length) {
+      return [h("p", { class: "empty" },
+        "Für eine Auswertung liegen noch zu wenige Daten vor. Sie füllt sich, sobald die Sensoren ein paar Tage aufgezeichnet haben.")];
+    }
+    const groups = [["warn", "Fällt auf"], ["good", "Läuft gut"], ["info", "Zur Einordnung"]];
+    return [
+      h("div", { class: "find" }, groups.map(([tone, title]) => {
+        const items = list.filter((f) => f.tone === tone);
+        return h("div", {},
+          h("h3", {}, title),
+          items.length
+            ? items.map((f) => h("div", { class: "fitem" }, h("b", {}, f.title), h("p", {}, f.text)))
+            : h("div", { class: "fitem" }, h("p", { class: "none" }, tone === "warn" ? "Nichts Auffälliges." : "Noch nichts.")));
+      })),
+      h("p", { class: "foot" }, foot),
+    ];
+  }
+
+  /**
+   * Mehrere Diagramme untereinander auf gemeinsamer Zeitachse, mit Fadenkreuz.
+   * g: { t0, t1, n, step }; plots: [{ title, note, height, zero, lo, hi, series: [{ vals, cls, kind, thin, name, value }] }]
+   * tipLines(i) liefert die Zeilen der Ablesung für Raster i.
+   */
+  _stack(host, g, plots, tipLines) {
+    const W = Math.floor(host.clientWidth);
+    if (W < 120) return;
+    const narrow = W < 520;
+    const M = { l: narrow ? 40 : 52, r: 12 };
+    const iw = W - M.l - M.r;
+    const x = (i) => M.l + ((i + 0.5) / g.n) * iw;
+    const xt = (t) => M.l + ((t - g.t0) / (g.n * g.step)) * iw;
+    const hours = (g.n * g.step) / 3600e3;
+    const every = hours <= 24 ? (narrow ? 6 : 3) : hours <= 48 ? (narrow ? 12 : 6) : 24;
+    const xticks = [];
+    const d = new Date(g.t0);
+    d.setMinutes(0, 0, 0);
+    while (d.getTime() <= g.t0 + g.n * g.step) {
+      if (d.getTime() >= g.t0 && d.getHours() % every === 0) xticks.push(d.getTime());
+      d.setHours(d.getHours() + 1);
+    }
+    const nodes = [];
+    plots.forEach((plot, index) => {
+      const lastPlot = index === plots.length - 1;
+      const all = plot.series.flatMap((sr) => sr.vals.filter((v) => v !== null));
+      let lo = plot.lo ?? Math.min(...all, plot.zero ? 0 : Infinity);
+      let hi = plot.hi ?? Math.max(...all, plot.zero ? 0 : -Infinity);
+      if (!(hi > lo)) hi = lo + 1;
+      if (plot.lo === undefined && plot.hi === undefined) {
+        const pad = (hi - lo) * 0.06;
+        hi += pad;
+        if (lo < 0) lo -= pad;
+      }
+      const top = 8;
+      const ih = plot.height - top - 4;
+      const height = plot.height + (lastPlot ? 20 : 0);
+      const y = (v) => top + ih - ((v - lo) / (hi - lo)) * ih;
+      const svg = s("svg", { width: W, height, viewBox: `0 0 ${W} ${height}`, "aria-hidden": "true" });
+      for (const t of xticks) svg.append(s("line", { x1: xt(t), x2: xt(t), y1: top, y2: top + ih, class: "grid" }));
+      for (const tick of niceTicks(lo, hi, 3)) {
+        svg.append(
+          s("line", { x1: M.l, x2: W - M.r, y1: y(tick), y2: y(tick), class: tick === 0 ? "axis" : "grid" }),
+          s("text", { x: M.l - 8, y: y(tick) + 4, class: "tick", "text-anchor": "end" }, nf0.format(tick + 0)));
+      }
+      for (const sr of plot.series) {
+        let dstr = "";
+        let pen = false;
+        let area = "";
+        let start = null;
+        sr.vals.forEach((v, i) => {
+          if (v === null) {
+            if (pen && sr.kind === "area") area += `L${x(i - 1).toFixed(1)} ${y(0).toFixed(1)}L${x(start).toFixed(1)} ${y(0).toFixed(1)}Z`;
+            pen = false;
+            return;
+          }
+          if (!pen) start = i;
+          const point = `${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+          dstr += `${pen ? "L" : "M"}${point}`;
+          if (sr.kind === "area") area += `${pen ? "L" : "M"}${point}`;
+          pen = true;
+        });
+        if (pen && sr.kind === "area") area += `L${x(sr.vals.length - 1).toFixed(1)} ${y(0).toFixed(1)}L${x(start).toFixed(1)} ${y(0).toFixed(1)}Z`;
+        if (area) svg.append(s("path", { d: area, class: `fillarea ${sr.cls}` }));
+        svg.append(s("path", { d: dstr, class: `line ${sr.cls}${sr.thin ? " thin" : ""}${sr.dash ? " dash" : ""}` }));
+      }
+      if (lastPlot) {
+        for (const t of xticks) {
+          const date = new Date(t);
+          const label = hours > 48 || date.getHours() === 0 ? tfShortDay.format(date) : tfTime.format(date);
+          svg.append(s("text", { x: xt(t), y: height - 6, class: "tick", "text-anchor": "middle" }, label));
+        }
+      }
+      nodes.push(h("div", { class: "plot-title" }, h("b", {}, plot.title),
+        plot.series.filter((sr) => sr.name).map((sr) => h("span", { class: `key ${sr.cls}` }, h("i", {}),
+          h("span", {}, `${sr.name} ${sr.value ?? ""}`))),
+        plot.note ? h("span", {}, plot.note) : null), svg);
+    });
+    const cross = h("div", { class: "cross" });
+    const tip = h("div", { class: "tip" });
+    host.replaceChildren(...nodes, cross, tip);
+    const leave = () => { cross.style.display = "none"; tip.style.display = "none"; };
+    const move = (ev) => {
+      const px = ev.clientX - host.getBoundingClientRect().left;
+      if (px < M.l || px > W - M.r) { leave(); return; }
+      const i = Math.min(g.n - 1, Math.max(0, Math.floor(((px - M.l) / iw) * g.n)));
+      const when = new Date(g.t0 + (i + 0.5) * g.step);
+      cross.style.display = "block";
+      cross.style.left = `${x(i)}px`;
+      tip.replaceChildren(
+        h("div", { class: "when" }, `${tfShortDay.format(when)}, ${tfTime.format(when)} Uhr`),
+        ...tipLines(i).map(([cls, name, value]) => h("div", { class: `line ${cls}` }, h("i", {}), h("span", {}, name), h("b", {}, value))));
+      tip.style.display = "block";
+      const tw = tip.offsetWidth;
+      tip.style.left = `${x(i) + 14 + tw > W ? Math.max(0, x(i) - 14 - tw) : x(i) + 14}px`;
+    };
+    host.onpointermove = move;
+    host.onpointerdown = move;
+    host.onpointerleave = leave;
+  }
+
+  /* ---------------------------------------------------------------- PV */
+
+  _buildPv(settingsHref, nav) {
+    const $ = this.$;
+    this._pvRange = 24;
+    this._pvView = "system";
+    this._pvMetric = "power";
+    this._pvTileMetric = "power"; // was die Kacheln zeigen: Leistung, Spannung oder Strom
+    this._pvSel = new Map(); // Label -> Farbplatz 1 bis PANEL_SLOTS; die Farbe bleibt beim Paneel
+    this._pvGrid = {}; // gespeicherte Plätze im Raster {Label: [Zeile, Spalte]}; leer: nach String gruppiert
+    this._pvArrange = false;
+    $.vHeadline = h("p", { class: "headline", role: "status" }, "Die PV-Daten werden geladen.");
+    $.vSub = h("p", { class: "reason" });
+    $.vFault = h("p", { class: "note error", hidden: true });
+    $.vNote = h("p", { class: "note", hidden: true },
+      "Für Solar ist noch nichts hinterlegt. Gebraucht wird mindestens ein Sensor des Wechselrichters oder die Integration tigo_rs485 für die Optimierer. ",
+      h("a", { href: settingsHref, onclick: nav }, "Sensoren wählen"));
+    $.vTiles = h("div", { class: "tiles" });
+    $.vArrangeBtn = h("button", { class: "plain", hidden: true, "aria-pressed": "false",
+      onclick: () => this._pvSetArrange(!this._pvArrange) }, "Anordnen");
+    $.vResetBtn = h("button", { class: "plain", hidden: true, onclick: () => this._pvResetGrid() }, "Zurücksetzen");
+    $.vArrangeNote = h("p", { class: "arrange-note", hidden: true },
+      "Ziehe jede Kachel an ihren Platz auf dem Dach. Auf einem belegten Feld tauschen zwei Kacheln. "
+      + "Mit der Tastatur: Kachel wählen, dann Pfeiltasten. Gespeichert wird sofort.");
+    // Zeitleiste unter den Kacheln: Wischen zeigt die Paneele zu jeder Uhrzeit, Loslassen wieder jetzt
+    this._pvScrubAt = null; // Beginn des gezeigten 5-Minuten-Rasters, null: jetzt
+    $.vTilesHead = h("h2", {}, "Paneele jetzt");
+    $.vTileMetric = segmented("Wert auf den Kacheln", PV_TILE_METRICS.map((m) => [m.key, m.label]), this._pvTileMetric,
+      (metric) => this._pvSetTileMetric(metric));
+    $.vDayWhen = h("span", {});
+    $.vDayValue = h("b", {});
+    $.vDayHint = h("small", {}, "wischen zeigt frühere Werte");
+    $.vDayPlot = h("div", { class: "day-plot" });
+    $.vDay = h("div", {
+      class: "daybar by-day", role: "slider", tabindex: "0", hidden: true, "aria-label": "Leistung der Anlage über den Tag",
+      onpointerdown: (e) => this._pvDayPointer(e), onpointermove: (e) => this._pvDayPointer(e),
+      onpointerup: (e) => this._pvDayRelease(e), onpointercancel: (e) => this._pvDayRelease(e),
+      onpointerleave: (e) => this._pvDayRelease(e), onkeydown: (e) => this._pvDayKey(e),
+      onblur: () => this._pvScrubEnd(),
+    }, h("div", { class: "day-read" }, $.vDayWhen, $.vDayValue, $.vDayHint), $.vDayPlot);
+    $.vFacts = h("dl", { class: "facts" });
+    $.vViews = segmented("Ansicht", [["system", "Anlage"], ["panels", "Paneele"]], this._pvView, (view) => {
+      this._pvView = view;
+      this._pvShowPick();
+      this._pvLoadMetric().then(() => this._drawPv());
+    });
+    $.vRanges = segmented("Zeitraum", [[24, "24 h"], [48, "48 h"], [168, "7 Tage"]], this._pvRange, (hours) => {
+      this._pvRange = hours;
+      if (hours === 168 && !this._pvWeek) this._pvLoadWeek();
+      else this._pvLoadMetric().then(() => this._drawPv());
+    });
+    $.vMetrics = segmented("Messgröße", PV_METRICS.map((m) => [m.key, m.label]), this._pvMetric, (metric) => {
+      this._pvMetric = metric;
+      this._pvLoadMetric().then(() => this._drawPv());
+    });
+    $.vChips = h("div", { class: "chips", role: "group", "aria-label": "Paneele im Verlauf" });
+    $.vPickNote = h("small", {});
+    $.vPick = h("div", { class: "pick", hidden: true }, $.vMetrics, $.vChips, $.vPickNote);
+    $.vPlots = h("div", { class: "plots" });
+    $.vCompare = h("div", { class: "cmp" });
+    $.vCmpNote = h("p", { class: "foot info-text", id: "pv-cmp-info", hidden: true },
+      "Die Optimierer messen die Leistung am Modul, der Wechselrichter am Eingang des MPPT. Ein paar Prozent Unterschied sind Verluste in Optimierern und Kabeln und die Messgenauigkeit. Die Spannung der Optimierer ist die Summe ihrer Ausgangsspannungen und sollte nahe an der des MPPT liegen. Die Tageswerte sind aus der Leistung aufsummiert.");
+    $.vCmpInfo = h("button", {
+      class: "info", "aria-label": "Erklärung zu Wechselrichter und Optimierern", title: "Erklärung",
+      "aria-expanded": "false", "aria-controls": "pv-cmp-info",
+      onclick: () => {
+        const open = $.vCmpNote.hidden;
+        $.vCmpNote.hidden = !open;
+        $.vCmpInfo.setAttribute("aria-expanded", String(open));
+      },
+    }, "i");
+    $.vRank = h("div", { class: "rank" });
+    $.vFind = h("div", {});
+    $.vRankHead = h("h2", {}, "Paneele heute");
+    $.vExportBtn = h("button", { class: "solid", onclick: () => this._openExport() }, "Export erstellen");
+    $.panes = {
+      now: h("main", { hidden: true },
+        h("section", {}, $.vHeadline, $.vSub, $.vFault, $.vNote),
+        ($.vTilesWrap = h("section", { hidden: true },
+          h("div", { class: "sheet-head" }, $.vTilesHead, $.vTileMetric, $.vResetBtn, $.vArrangeBtn),
+          $.vArrangeNote, $.vTiles, $.vDay)),
+        ($.vFactsSec = h("section", { class: "by-day" }, $.vFacts))),
+      history: h("main", { hidden: true },
+        ($.vSheet = h("section", { class: "by-day" },
+          h("div", { class: "sheet-head" }, h("h2", {}, "Verlauf"), $.vViews, $.vRanges), $.vPick, $.vPlots))),
+      compare: h("main", { hidden: true },
+        ($.vCmpSec = h("section", { class: "by-day", hidden: true },
+          h("div", { class: "head-info" }, h("h2", {}, "Wechselrichter und Optimierer"), $.vCmpInfo),
+          $.vCmpNote, $.vCompare)),
+        ($.vRankSec = h("section", { class: "by-day", hidden: true }, $.vRankHead, $.vRank)),
+        ($.vCmpEmpty = h("section", { hidden: true }, h("p", { class: "empty" },
+          "Für den Vergleich braucht es die Tigo-Optimierer (Integration tigo_rs485) und für die Spalten des Wechselrichters seine Sensoren.")))),
+      analysis: h("main", { hidden: true },
+        ($.vFindSec = h("section", {}, h("h2", {}, "Die letzten 7 Tage"), $.vFind)),
+        h("section", {}, h("h2", {}, "Export"),
+          h("p", { class: "reason" }, "Eine CSV-Datei mit Wechselrichter und Optimierern im Zeitraster, Tageswerten je Paneel und der Anlage. Zum Auswerten in einer Tabelle oder mit einer KI."),
+          h("p", {}, $.vExportBtn))),
+    };
+  }
+
+  _num(id, kind) {
+    if (!id) return null;
+    const st = this._hass?.states?.[id];
+    if (!st || isGap(st.state)) return null;
+    let value = Number(st.state);
+    if (!Number.isFinite(value)) return null;
+    const unit = String(st.attributes?.unit_of_measurement || "").toLowerCase();
+    if (kind === "power") value *= { kw: 1000, mw: 1e6 }[unit] || 1;
+    if (kind === "energy") value *= { wh: 0.001, mwh: 1000 }[unit] || 1;
+    return value;
+  }
+
+  _pvHasInverter() {
+    const cfg = this._cfg?.entities || {};
+    return PV_INVERTER_KEYS.some((key) => cfg[key]);
+  }
+
+  _pvConfigured() {
+    return this._pvHasInverter() || Boolean(this._cfg?.entities?.ent_pv_power) || Boolean(this._pvLayout?.panels?.length);
+  }
+
+  _pvStrings() {
+    return pvStrings(this._pvLayout, this._cfg?.settings, this._cfg?.entities);
+  }
+
+  async _pvEnsureLayout(force = false) {
+    if (this._pvLayout && !force) return this._pvLayout;
+    try {
+      this._pvLayout = await this._hass.callWS({ type: `${DOMAIN}/layout` });
+    } catch (_err) {
+      this._pvLayout = { found: false, panels: [], strings: [], installation: {} };
+    }
+    this._pvGrid = this._pvLayout.grid || {};
+    const known = new Set(this._pvLayout.panels.map((p) => p.label));
+    for (const label of [...this._pvSel.keys()]) if (!known.has(label)) this._pvSel.delete(label);
+    this._buildTiles();
+    this._buildChips();
+    return this._pvLayout;
+  }
+
+  _pvLive() {
+    const cfg = this._snap.entities;
+    const mppt = [1, 2].map((k) => {
+      const v = this._num(cfg[`ent_mppt${k}_voltage`]);
+      const i = this._num(cfg[`ent_mppt${k}_current`]);
+      let p = this._num(cfg[`ent_mppt${k}_power`], "power");
+      if (p === null && isNum(v) && isNum(i)) p = v * i;
+      const configured = Boolean(cfg[`ent_mppt${k}_power`] || cfg[`ent_mppt${k}_voltage`] || cfg[`ent_mppt${k}_current`]);
+      return { k, configured, p, v, i };
+    });
+    const panels = (this._pvLayout?.panels || []).map((p) => ({
+      label: p.label, string: p.string,
+      power: this._num(p.entities.power, "power"),
+      vin: this._num(p.entities.voltage_in),
+      vout: this._num(p.entities.voltage_out),
+      current: this._num(p.entities.current),
+      temp: this._num(p.entities.temperature),
+      today: this._num(p.entities.energy_today, "energy"),
+    }));
+    const sum = (list) => (list.some(isNum) ? list.reduce((a, b) => a + (isNum(b) ? b : 0), 0) : null);
+    let total = this._num(cfg.ent_pv_power, "power");
+    if (total === null) total = sum(mppt.filter((m) => m.configured).map((m) => m.p));
+    const tigo = sum(panels.map((p) => p.power));
+    if (total === null) total = tigo;
+    const strings = this._pvStrings().map((s) => {
+      const members = panels.filter((p) => s.panels.includes(p.label));
+      return {
+        ...s, members,
+        median: median(members.map((p) => p.power)),
+        power: sum(members.map((p) => p.power)),
+        vout: sum(members.map((p) => p.vout)),
+        today: sum(members.map((p) => p.today)),
+      };
+    });
+    const instToday = this._num(this._pvLayout?.installation?.energy_today, "energy");
+    return {
+      total, tigo, mppt, panels, strings,
+      tigoToday: instToday ?? sum(panels.map((p) => p.today)),
+      status: inverterStatus(this._state("ent_inv_status")?.state),
+      freq: this._num(cfg.ent_grid_frequency),
+      pvToday: this._num(cfg.ent_pv_energy_today, "energy"),
+      loadToday: this._num(cfg.ent_load_energy_today, "energy"),
+      impToday: this._num(cfg.ent_import_energy_today, "energy"),
+      expToday: this._num(cfg.ent_export_energy_today, "energy"),
+    };
+  }
+
+  /** Kacheln „Paneele jetzt“, einmal je Layout gebaut und danach nur aktualisiert. */
+  _buildTiles() {
+    this._tiles = new Map();
+    for (const s of this._pvStrings()) {
+      for (const label of s.panels) {
+        const fill = h("i", { class: "fill" });
+        const value = h("b", {}, "–");
+        const btn = h("button", {
+          class: "tile", "aria-pressed": "false",
+          onclick: () => { if (!this._pvArrange) this._togglePanel(label, true); },
+          onpointerdown: (e) => this._pvDragStart(e, label),
+          onkeydown: (e) => this._pvKey(e, label),
+        }, fill, h("span", {}, label), value);
+        this._tiles.set(label, { btn, fill, value });
+      }
+    }
+    this._layoutTiles();
+  }
+
+  /** Ohne Anordnung nach String gruppiert, sonst im Raster wie auf dem Dach. Beim Anordnen mit freiem Rand. */
+  _layoutTiles() {
+    const $ = this.$;
+    if (!this._tiles) return;
+    const groups = this._pvStrings();
+    const arrange = this._pvArrange;
+    const saved = Object.keys(this._pvGrid).length > 0;
+    $.vArrangeBtn.hidden = !this._hass?.user?.is_admin;
+    $.vArrangeBtn.textContent = arrange ? "Fertig" : "Anordnen";
+    $.vArrangeBtn.setAttribute("aria-pressed", String(arrange));
+    $.vResetBtn.hidden = !(arrange && saved);
+    $.vArrangeNote.hidden = !arrange;
+    $.vTileMetric.hidden = arrange;
+    if (arrange) this._pvScrubEnd();
+    $.vDay.hidden = arrange || !this._pvDay;
+    $.vDay.style.maxWidth = "";
+    const focused = this.shadowRoot.activeElement;
+    const name = (s) => (s.name ? `String ${s.name}` : "Ohne String");
+    for (const { btn } of this._tiles.values()) {
+      btn.style.gridArea = "";
+      btn.classList.toggle("striped", (arrange || saved) && groups.length > 1);
+    }
+    if (!arrange && !saved) {
+      $.vTiles.replaceChildren(...groups.map((s) => h("div", { class: "tile-group" },
+        groups.length > 1 || s.name ? h("h3", {}, name(s)) : null,
+        h("div", { class: "tile-row" }, s.panels.map((label) => this._tiles.get(label).btn)))));
+    } else {
+      const pos = (this._pvPos = pvGridPlace(groups.map((s) => s.panels), this._pvGrid));
+      const m = arrange ? 1 : 0;
+      const cells = Object.values(pos);
+      const rows = Math.max(0, ...cells.map((p) => p[0] + 1)) + 2 * m;
+      const cols = Math.max(0, ...cells.map((p) => p[1] + 1)) + 2 * m;
+      const used = new Set(cells.map((p) => `${p[0] + m},${p[1] + m}`));
+      const grid = h("div", { class: arrange ? "tile-grid arranging" : "tile-grid", style: `--rows: ${rows}; --cols: ${cols}` });
+      // leere Zellen halten Lücken auf dem Dach offen und zeigen beim Anordnen, wohin eine Kachel kann
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (!used.has(`${r},${c}`)) grid.append(h("i", { class: "cell", style: `grid-area: ${r + 1} / ${c + 1}` }));
+        }
+      }
+      groups.forEach((s, i) => {
+        for (const label of s.panels) {
+          const { btn } = this._tiles.get(label);
+          btn.style.gridArea = `${pos[label][0] + m + 1} / ${pos[label][1] + m + 1}`;
+          btn.style.setProperty("--si", i);
+          grid.append(btn);
+        }
+      });
+      const key = groups.length > 1
+        ? h("p", { class: "tile-key" }, groups.map((s, i) => h("span", {}, h("i", { style: `--si: ${i}` }), name(s))))
+        : null;
+      $.vTiles.replaceChildren(...[grid, key].filter(Boolean));
+      // die Zeitleiste so breit wie das Raster (Spalten höchstens 76 px, Abstand 6 px)
+      if (!arrange) $.vDay.style.maxWidth = `${cols * 76 + (cols - 1) * 6}px`;
+    }
+    if (focused && this.shadowRoot.activeElement !== focused && $.vTiles.contains(focused)) focused.focus();
+  }
+
+  _pvSetArrange(on) {
+    this._pvArrange = on;
+    this._layoutTiles();
+  }
+
+  _pvResetGrid() {
+    this._pvGrid = {};
+    this._call("set_grid", { grid: {} });
+    this._pvSetArrange(false);
+  }
+
+  /** Setzt ein Paneel auf eine Zelle (ab 0, -1 ist der freie Rand) und speichert die Anordnung. */
+  _pvMoveTo(label, row, col) {
+    const [r, c] = this._pvPos[label];
+    if ((r === row && c === col) || row > 99 || col > 99) return;
+    this._pvGrid = pvGridMove(this._pvPos, label, row, col);
+    this._layoutTiles();
+    this._call("set_grid", { grid: this._pvGrid });
+  }
+
+  _pvKey(e, label) {
+    const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (!this._pvArrange || !step) return;
+    e.preventDefault();
+    const [r, c] = this._pvPos[label];
+    this._pvMoveTo(label, r + step[0], c + step[1]);
+  }
+
+  /** Ziehen mit Maus, Finger oder Stift; die Kachel rastet beim Loslassen in der Zelle unter dem Zeiger ein. */
+  _pvDragStart(e, label) {
+    if (!this._pvArrange || e.button > 0) return;
+    const { btn } = this._tiles.get(label);
+    const grid = btn.parentElement;
+    const css = getComputedStyle(grid);
+    const rows = css.gridTemplateRows.split(" ").map(parseFloat);
+    const cols = css.gridTemplateColumns.split(" ").map(parseFloat);
+    const gapY = parseFloat(css.rowGap) || 0;
+    const gapX = parseFloat(css.columnGap) || 0;
+    const box = grid.getBoundingClientRect();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let cell = this._pvPos[label];
+    const drop = h("i", { class: "drop" });
+    const show = () => { drop.style.gridArea = `${cell[0] + 2} / ${cell[1] + 2}`; };
+    show();
+    grid.append(drop);
+    btn.classList.add("dragging");
+    btn.setPointerCapture?.(e.pointerId);
+    const move = (ev) => {
+      btn.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`;
+      cell = [gridTrackAt(rows, gapY, ev.clientY - box.top) - 1, gridTrackAt(cols, gapX, ev.clientX - box.left) - 1];
+      show();
+    };
+    const end = (ev) => {
+      for (const [type, fn] of listeners) btn.removeEventListener(type, fn);
+      btn.classList.remove("dragging");
+      btn.style.transform = "";
+      drop.remove();
+      if (ev.type === "pointerup") this._pvMoveTo(label, cell[0], cell[1]);
+    };
+    const listeners = [["pointermove", move], ["pointerup", end], ["pointercancel", end]];
+    for (const [type, fn] of listeners) btn.addEventListener(type, fn);
+  }
+
+  _buildChips() {
+    const $ = this.$;
+    this._chips = new Map();
+    const groups = this._pvStrings();
+    const nodes = [];
+    for (const s of groups) {
+      if (groups.length > 1) nodes.push(h("span", { class: "chip-head" }, s.name ? `String ${s.name}` : "Ohne String"));
+      for (const label of s.panels) {
+        const sw = h("i", {});
+        const btn = h("button", { class: "chip", "aria-pressed": "false", onclick: () => this._togglePanel(label) }, sw, label);
+        this._chips.set(label, { btn, sw });
+        nodes.push(btn);
+      }
+    }
+    nodes.push(h("button", { class: "plain", onclick: () => { this._pvSel.clear(); this._pvSelChanged(); } }, "Keins hervorheben"));
+    $.vChips.replaceChildren(...nodes);
+    this._pvSelChanged(false);
+  }
+
+  _togglePanel(label, fromTile = false) {
+    if (this._pvSel.has(label)) {
+      this._pvSel.delete(label);
+    } else {
+      const used = new Set(this._pvSel.values());
+      const slot = Array.from({ length: PANEL_SLOTS }, (_x, i) => i + 1).find((i) => !used.has(i));
+      if (!slot) {
+        this.$.vPickNote.textContent = `Höchstens ${PANEL_SLOTS} Paneele gleichzeitig. Wähle zuerst eines ab.`;
+        return;
+      }
+      this._pvSel.set(label, slot);
+    }
+    if (fromTile && this._pvView !== "panels") {
+      this._pvView = "panels";
+      for (const b of this.$.vViews.children) b.setAttribute("aria-pressed", String(b.textContent === "Paneele"));
+      this._pvShowPick();
+    }
+    this._pvSelChanged();
+  }
+
+  _pvSelChanged(draw = true) {
+    for (const [label, ref] of this._chips || []) {
+      const slot = this._pvSel.get(label);
+      ref.btn.setAttribute("aria-pressed", String(Boolean(slot)));
+      ref.sw.style.background = slot ? `var(--p${slot})` : "";
+    }
+    for (const [label, ref] of this._tiles || []) {
+      const slot = this._pvSel.get(label);
+      ref.btn.setAttribute("aria-pressed", String(Boolean(slot)));
+      ref.btn.style.setProperty("--sel", slot ? `var(--p${slot})` : "transparent");
+    }
+    this.$.vPickNote.textContent = this._pvSel.size ? "" : "Wähle Paneele, um sie hervorzuheben. Grau: alle übrigen.";
+    if (draw) this._pvLoadMetric().then(() => this._drawPv());
+  }
+
+  _pvShowPick() {
+    this.$.vPick.hidden = this._pvView !== "panels" || !this._pvLayout?.panels?.length;
+  }
+
+  _renderPv() {
+    const $ = this.$;
+    if (!this._snap || !$.vHeadline) return;
+    const configured = this._pvConfigured();
+    const hasTigo = Boolean(this._pvLayout?.panels?.length);
+    $.vNote.hidden = configured || !this._pvLayout;
+    for (const el of [$.vFactsSec, $.vSheet, $.vFindSec]) el.hidden = !configured;
+    $.vTilesWrap.hidden = !hasTigo;
+    $.vRankSec.hidden = !hasTigo;
+    $.vCmpSec.hidden = !(hasTigo && this._pvHasInverter());
+    $.vCmpEmpty.hidden = hasTigo;
+    $.vExportBtn.disabled = !configured;
+    $.vViews.hidden = !hasTigo;
+    this._pvShowPick();
+    if (!configured) {
+      $.vHeadline.textContent = this._pvLayout ? "Noch keine PV-Daten." : "Die PV-Daten werden geladen.";
+      $.vSub.textContent = "";
+      $.vFault.hidden = true;
+      return;
+    }
+    const v = this._pvLive();
+    $.vHeadline.textContent = isNum(v.total) && v.total > 30 ? `Das Dach liefert gerade ${fmtKw(v.total)}.` : "Das Dach liefert gerade nichts.";
+    const bits = [];
+    // Kopf: jetzt und heute. this._pvToday gehört zum gezeigten Tag, für heute taugt er nur, solange der heute ist.
+    const pvDay = this._pvToday;
+    const past = Boolean(this._pv48) && this._pv48.day !== null;
+    const today = v.pvToday ?? (past ? null : pvDay?.inv) ?? v.tigoToday;
+    if (isNum(today)) bits.push(`Heute ${fmtKwh(today)} erzeugt.`);
+    if (hasTigo) {
+      const awake = v.panels.filter((p) => p.power > 0).length;
+      const anyLight = v.strings.some((s) => s.median >= PV_LIMITS.dropoutOthersW);
+      if (!awake) bits.push("Die Optimierer melden sich, sobald wieder Licht auf die Module fällt.");
+      else if (awake === v.panels.length) bits.push(`Alle ${v.panels.length} Optimierer melden sich.`);
+      else if (anyLight) bits.push(`${awake} von ${v.panels.length} Optimierern melden sich.`);
+      const notes = [];
+      for (const s of v.strings) {
+        if (!(s.median >= 50)) continue;
+        for (const p of s.members) {
+          if (!isNum(p.power) || p.power <= PV_LIMITS.dropoutW) notes.push([0, `${p.label} liefert gerade nichts.`]);
+          else if (p.power < 0.8 * s.median) notes.push([p.power / s.median, `${p.label} liefert gerade ${fmtPct(1 - p.power / s.median)} weniger als der Median im String.`]);
+        }
+      }
+      notes.sort((a, b) => a[0] - b[0]);
+      bits.push(...notes.slice(0, 2).map((n) => n[1]));
+    }
+    // „Wartet“ ist nachts normal; erwähnt wird ein anderer Zustand nur, solange Licht da ist
+    if (v.status && !v.status.ok && !v.status.fault && (v.total > 30 || ![0, 1].includes(v.status.code))) {
+      bits.push(`Wechselrichter: ${v.status.text}.`);
+    }
+    $.vSub.textContent = bits.join(" ");
+    $.vFault.hidden = !v.status?.fault;
+    if (v.status?.fault) {
+      $.vFault.textContent = `Der Wechselrichter meldet einen Fehler: ${v.status.text}${v.status.code !== null ? ` (Code ${v.status.code})` : ""}.`;
+    }
+
+    // Kacheln; solange auf der Zeitleiste eine Uhrzeit gewählt ist, bleiben sie bei deren Werten
+    this._pvTodayKwh = today;
+    if (this._pvScrubAt === null) {
+      this._pvPaintTiles(v.strings);
+      this._pvDayIdle();
+    }
+
+    // Kennwerte: Erzeugung bis Hausverbrauch für den gezeigten Tag, MPPT, Wechselrichter und Optimierer jetzt
+    const w = dayWord(this._pv48?.day ?? Date.now(), Date.now());
+    const items = [];
+    const made = past ? pvDay?.inv ?? pvDay?.tigo : today;
+    const madeTigo = past ? pvDay?.tigo : v.tigoToday;
+    if (isNum(made)) {
+      const hint = this._pvHasInverter() && hasTigo && isNum(madeTigo) ? `Optimierer: ${fmtKwh(madeTigo)}` : "";
+      items.push([`Erzeugung ${w}`, fmtKwh(made), hint]);
+    }
+    const peak = pvDay?.peak;
+    if (peak) items.push([`Spitze ${w}`, fmtKw(peak.w), `um ${tfTime.format(new Date(peak.t))} Uhr`]);
+    if (past) {
+      // die Tageszähler des Wechselrichters zeigen nur heute; für frühere Tage gilt die Strombilanz desselben Tages
+      // die Tageszähler zeigen nur heute; für frühere Tage gilt ihr Zuwachs aus der Langzeitstatistik
+      const c = this._pvPast?.day === this._pv48.day ? this._pvPast : null;
+      const t = c ? {
+        exp: c.exp, imp: c.imp, cons: c.load,
+        selfUse: isNum(c.pv) && isNum(c.exp) && c.pv > 0 ? clamp01((c.pv - c.exp) / c.pv) : null,
+      } : null;
+      if (t && t.selfUse !== null) items.push(["Eigenverbrauch", fmtPct(t.selfUse), `${fmtKwh(t.exp)} eingespeist`]);
+      if (isNum(t?.cons)) items.push([`Hausverbrauch ${w}`, fmtKwh(t.cons), isNum(t.imp) ? `${fmtKwh(t.imp)} aus dem Netz` : ""]);
+    } else {
+      if (isNum(v.pvToday) && isNum(v.expToday) && v.pvToday > 0) {
+        items.push(["Eigenverbrauch", fmtPct(clamp01((v.pvToday - v.expToday) / v.pvToday)), `${fmtKwh(v.expToday)} eingespeist`]);
+      }
+      if (isNum(v.loadToday)) items.push(["Hausverbrauch heute", fmtKwh(v.loadToday), isNum(v.impToday) ? `${fmtKwh(v.impToday)} aus dem Netz` : ""]);
+    }
+    for (const m of v.mppt.filter((x) => x.configured)) {
+      const value = [isNum(m.v) && `${nf0.format(m.v)} V`, isNum(m.i) && `${nf1.format(m.i)} A`].filter(Boolean).join(" · ") || fmtW(m.p);
+      items.push([`MPPT ${m.k}`, value, isNum(m.p) && value !== fmtW(m.p) ? fmtW(m.p) : ""]);
+    }
+    if (v.status) items.push(["Wechselrichter", v.status.text, isNum(v.freq) ? `Netz ${nf1.format(v.freq)} Hz` : ""]);
+    else if (isNum(v.freq)) items.push(["Netzfrequenz", `${nf1.format(v.freq)} Hz`]);
+    if (hasTigo) {
+      const temps = v.panels.map((p) => p.temp).filter(isNum);
+      items.push(["Optimierer", `${v.panels.filter((p) => p.power > 0).length} von ${v.panels.length}`,
+        temps.length ? `melden sich, bis ${fmtC(Math.max(...temps))}` : "melden sich"]);
+    }
+    $.vFacts.replaceChildren(...items.map(([label, value, hint]) =>
+      h("div", {}, h("dt", {}, label), h("dd", {}, value, hint ? h("small", {}, hint) : null))));
+
+    if (hasTigo && this._pvHasInverter()) this._renderPvCompare(v);
+    if (hasTigo) this._renderPvRank(v);
+  }
+
+  /**
+   * Kacheln aus Werten je String: [{ members: [{ label, power, vin?, current?, temp?, today? }], median }].
+   * at: Uhrzeit als Text, wenn die Werte von der Zeitleiste stammen; null für jetzt.
+   */
+  _pvPaintTiles(strings, at = null) {
+    const metric = this._pvTileMetric;
+    const max = Math.max(metric === "power" ? 1 : 0.1,
+      ...strings.flatMap((s) => s.members.map((p) => pvTileReading(p, metric).value ?? 0)));
+    for (const s of strings) {
+      for (const p of s.members) {
+        const ref = this._tiles?.get(p.label);
+        if (!ref) continue;
+        const r = pvTileReading(p, metric);
+        // Einheit extra, damit sie auf sehr schmalen Kacheln wegfallen kann
+        ref.value.replaceChildren(...(r.value !== null ? [r.text, h("small", { class: "u" }, ` ${r.unit}`)] : ["–"]));
+        ref.fill.style.height = `${(Math.max(0, r.value ?? 0) / max) * 100}%`;
+        const lit = s.median >= 50;
+        ref.btn.classList.toggle("off", lit && !(p.power > PV_LIMITS.dropoutW));
+        ref.btn.classList.toggle("low", lit && p.power > PV_LIMITS.dropoutW && p.power < 0.8 * s.median);
+        const electric = [isNum(p.vin) && `${nf1.format(p.vin)} V`, isNum(p.current) && `${nf1.format(p.current)} A`];
+        const details = at ? `um ${at}` : [...electric, isNum(p.temp) && fmtC(p.temp), isNum(p.today) && `heute ${fmtKwh(p.today)}`]
+          .filter(Boolean).join(", ");
+        const atValues = [fmtW(p.power), ...electric].filter(Boolean).join(", ");
+        ref.btn.title = at ? `${p.label} ${details}: ${atValues}` : `${p.label}${details ? `: ${details}` : ""}`;
+        ref.btn.setAttribute("aria-label", `Paneel ${p.label}, ${fmtW(p.power)}${details ? `, ${details}` : ""}`);
+      }
+    }
+  }
+
+  /** Kacheln auf Leistung, Spannung oder Strom; die Werte für die Zeitleiste werden bei Bedarf nachgeladen. */
+  async _pvSetTileMetric(metric) {
+    this._pvTileMetric = metric;
+    if (this._pvScrubAt === null) this._renderPv();
+    const set = this._pv48;
+    if (metric === "power" || !set || set.panels[metric]) return;
+    try {
+      await this._pvLoadPanelMetric(set, metric);
+    } catch (_err) {
+      // ohne Verlauf zeigt die Zeitleiste „–“ auf den Kacheln, die aktuellen Werte bleiben
+    }
+  }
+
+  /** Zeitleiste unter den Kacheln: Leistung der Anlage über den hellen Teil des Tages. */
+  _drawPvDay() {
+    const $ = this.$;
+    if (!$?.vDay || this._tab !== "now") return;
+    const set = this._pv48;
+    const total = set ? set.inv.total || this._pvTigoSum(set, null) : null;
+    // ein früherer Tag zeigt nur sich selbst; das Ausweichen auf den Tag davor gilt nur heute vor dem ersten Licht
+    const past = Boolean(set) && set.day !== null;
+    let win = total ? pvDayWindow(total, set.t0, set.step, past ? set.t1 - 1 : Date.now()) : null;
+    if (win && past && win.day !== "today") win = null;
+    this._pvDay = win ? { ...win, set, total } : null;
+    $.vDay.hidden = !win || this._pvArrange;
+    if (!win) {
+      this._pvScrubEnd();
+      return;
+    }
+    const W = Math.floor($.vDayPlot.clientWidth);
+    if (W < 120) return;
+    const H = 52; // Unterkante der Fläche
+    const top = 6;
+    const height = H + 18;
+    const span = win.to - win.from;
+    const xt = (t) => ((t - win.from) / span) * W;
+    const x = (i) => xt(set.t0 + (i + 0.5) * set.step);
+    const hi = Math.max(1, ...total.slice(win.i0, win.last + 1).filter(isNum)) * 1.06;
+    const y = (v) => top + (H - top) * (1 - Math.max(0, v) / hi);
+    const svg = s("svg", { width: W, height, viewBox: `0 0 ${W} ${height}`, "aria-hidden": "true" });
+    // volle Stunden, beschriftet so dicht, wie die Breite erlaubt
+    const every = [1, 2, 3, 4, 6].find((k) => (W / (span / 3600e3)) * k >= 44) ?? 6;
+    for (let t = win.from; t <= win.to; t += 3600e3) {
+      const d = new Date(t);
+      if (d.getHours() % every) continue;
+      svg.append(s("line", { x1: xt(t), x2: xt(t), y1: top, y2: H, class: "grid" }),
+        s("text", { x: Math.min(W - 15, Math.max(15, xt(t))), y: height - 4, class: "tick", "text-anchor": "middle" }, tfTime.format(d)));
+    }
+    let line = "";
+    let area = "";
+    let run = null; // erstes Raster des laufenden Stücks; Lücken trennen die Fläche
+    const close = (i) => { area += `L${x(i).toFixed(1)} ${H}L${x(run).toFixed(1)} ${H}Z`; };
+    for (let i = win.i0; i <= win.last; i++) {
+      if (!isNum(total[i])) {
+        if (run !== null) close(i - 1);
+        run = null;
+        continue;
+      }
+      const p = `${run === null ? "M" : "L"}${x(i).toFixed(1)} ${y(total[i]).toFixed(1)}`;
+      line += p;
+      area += p;
+      if (run === null) run = i;
+    }
+    if (run !== null) close(win.last);
+    const dot = s("circle", { r: 4 });
+    const cursor = s("g", { class: "cursor", visibility: "hidden" }, s("line", { x1: 0, x2: 0, y1: 0, y2: H }), dot);
+    svg.append(s("path", { d: area, class: "area" }), s("path", { d: line, class: "line" }),
+      s("line", { x1: 0, x2: W, y1: H, y2: H, class: "axis" }));
+    // heute, solange der Tag läuft: Punkt am letzten Wert
+    if (!past && win.day === "today" && Date.now() < win.to) {
+      svg.append(s("circle", { cx: x(win.last).toFixed(1), cy: y(total[win.last]).toFixed(1), r: 3, class: "now" }));
+    }
+    svg.append(cursor);
+    $.vDayPlot.replaceChildren(svg);
+    this._pvDayDraw = { x, y, cursor, dot };
+    $.vDay.setAttribute("aria-valuemin", "0");
+    $.vDay.setAttribute("aria-valuemax", String(win.last - win.i0));
+    if (this._pvScrubAt !== null) this._pvScrubTo(Math.round((this._pvScrubAt - set.t0) / set.step));
+    else this._pvDayIdle();
+  }
+
+  /** Beschriftung der Zeitleiste, solange die Kacheln jetzt zeigen. */
+  _pvDayIdle() {
+    const $ = this.$;
+    const day = this._pvDay;
+    if (!day || this._pvScrubAt !== null) return;
+    const w = this._pvDayWord(day);
+    const kwh = w === "heute" && isNum(this._pvTodayKwh) ? this._pvTodayKwh : pvEnergy(day.total, day.i0, day.last, day.set.step);
+    $.vDayWhen.textContent = nameOf(w);
+    $.vDayValue.textContent = fmtKwh(kwh);
+    $.vDayHint.hidden = false;
+    this._pvDayDraw?.cursor.setAttribute("visibility", "hidden");
+    $.vDay.setAttribute("aria-valuenow", String(day.last - day.i0));
+    $.vDay.setAttribute("aria-valuetext", `Paneele jetzt; ${w} ${fmtKwh(kwh)}`);
+  }
+
+  /** „heute“, „gestern“ oder „am 17. November“ für den Tag auf der Zeitleiste. */
+  _pvDayWord(day) {
+    const now = Date.now();
+    return day.set.day !== null ? dayWord(day.set.day, now) : day.day === "today" ? "heute" : "gestern";
+  }
+
+  /** Zeigt auf den Kacheln die Werte zum Raster i der Zeitleiste. */
+  _pvScrubTo(i) {
+    const $ = this.$;
+    const day = this._pvDay;
+    if (!day) return;
+    const { set, total } = day;
+    const b = Math.min(day.last, Math.max(day.i0, i));
+    this._pvScrubAt = set.t0 + b * set.step;
+    const clock = `${tfTime.format(new Date(this._pvScrubAt))} Uhr`;
+    const w = this._pvDayWord(day);
+    const at = w === "heute" ? "" : `${w} `;
+    const val = (metric, label) => set.panels[metric]?.get(label)?.[b] ?? null;
+    this._pvPaintTiles(this._pvStrings().map((s) => {
+      const members = s.panels.map((label) => ({
+        label, power: val("power", label), vin: val("voltage_in", label), current: val("current", label),
+      }));
+      return { members, median: median(members.map((p) => p.power)) };
+    }), clock);
+    $.vTiles.classList.add("past");
+    $.vTilesHead.textContent = `Paneele ${at}um ${clock}`;
+    $.vDayWhen.textContent = `${nameOf(w)}, ${clock}`;
+    $.vDayValue.textContent = fmtKw(total[b]);
+    $.vDayHint.hidden = true;
+    const draw = this._pvDayDraw;
+    if (draw) {
+      draw.cursor.setAttribute("visibility", "visible");
+      draw.cursor.setAttribute("transform", `translate(${draw.x(b).toFixed(1)} 0)`);
+      draw.dot.setAttribute("cy", draw.y(isNum(total[b]) ? total[b] : 0).toFixed(1));
+    }
+    $.vDay.setAttribute("aria-valuenow", String(b - day.i0));
+    $.vDay.setAttribute("aria-valuetext", `${at}${clock}, Anlage ${fmtKw(total[b])}`);
+  }
+
+  /** Zurück auf jetzt. */
+  _pvScrubEnd() {
+    const $ = this.$;
+    if (this._pvScrubAt === null || !$) return;
+    this._pvScrubAt = null;
+    $.vTiles.classList.remove("past");
+    $.vTilesHead.textContent = "Paneele jetzt";
+    this._renderPv();
+    this._pvDayIdle();
+  }
+
+  /** Maus: Darüberfahren zeigt frühere Werte. Finger und Stift: nach dem Aufsetzen, bis zum Loslassen. */
+  _pvDayPointer(e) {
+    const day = this._pvDay;
+    if (!day) return;
+    if (e.type === "pointerdown") {
+      if (e.button > 0) return;
+      this._pvDayDrag = e.pointerId;
+      this.$.vDay.setPointerCapture?.(e.pointerId);
+    } else if (e.pointerType !== "mouse" && this._pvDayDrag !== e.pointerId) {
+      return;
+    }
+    const box = this.$.vDayPlot.getBoundingClientRect();
+    if (!box.width) return;
+    this._pvScrubTo(pvDayIndex(day, day.set.t0, day.set.step, (e.clientX - box.left) / box.width));
+  }
+
+  _pvDayRelease(e) {
+    const dragging = this._pvDayDrag === e.pointerId;
+    if (e.type === "pointerleave" && dragging) return; // noch gefangen, das Ende kommt mit pointerup
+    if (dragging) this._pvDayDrag = null;
+    // mit der Maus zurück auf jetzt erst beim Verlassen der Zeitleiste
+    if (e.pointerType === "mouse" && e.type === "pointerup") return;
+    this._pvScrubEnd();
+  }
+
+  /** Tastatur: Pfeile je 5 Minuten, Bild auf/ab je Stunde, Pos1/Ende, Escape zurück auf jetzt. */
+  _pvDayKey(e) {
+    const day = this._pvDay;
+    if (!day) return;
+    if (e.key === "Escape") {
+      this._pvScrubEnd();
+      return;
+    }
+    const i = this._pvScrubAt === null ? day.last : Math.round((this._pvScrubAt - day.set.t0) / day.set.step);
+    const hour = Math.round(3600e3 / day.set.step);
+    const to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1,
+      PageDown: i - hour, PageUp: i + hour, Home: day.i0, End: day.last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    this._pvScrubTo(to);
+  }
+
+  /** Je String: Optimierer und MPPT nebeneinander, jetzt und am gezeigten Tag. */
+  _renderPvCompare(v) {
+    const t = this._pvToday;
+    const day = nameOf(dayWord(this._pv48?.day ?? Date.now(), Date.now(), true));
+    const rows = v.strings.map((s) => {
+      const m = s.mppt ? v.mppt[s.mppt - 1] : null;
+      const inv = m ? m.p : v.strings.length === 1 ? v.total : null;
+      const dev = isNum(s.power) && inv > 50 ? s.power / inv - 1 : null;
+      const tToday = t?.strings?.[s.name ?? ""];
+      return h("tr", {},
+        h("td", {}, s.name ? `String ${s.name}` : "Ohne String"),
+        h("td", {}, m ? `MPPT ${m.k}` : v.strings.length === 1 ? "gesamt" : "–"),
+        h("td", {}, fmtW(s.power)), h("td", {}, fmtW(inv)),
+        h("td", {}, isNum(dev) ? `${dev >= 0 ? "+" : "−"}${fmtPct(Math.abs(dev))}` : "–"),
+        h("td", {}, isNum(s.vout) && s.power > 0 ? `${nf0.format(s.vout)} V` : "–"),
+        h("td", {}, m && isNum(m.v) ? `${nf0.format(m.v)} V` : "–"),
+        h("td", {}, tToday ? fmtKwh(tToday.tigo) : "–"), h("td", {}, tToday ? fmtKwh(tToday.inv) : "–"));
+    });
+    this.$.vCompare.replaceChildren(
+      h("table", {},
+        h("thead", {}, h("tr", {}, ["String", "Eingang", "Optimierer", "Wechselrichter", "Unterschied",
+          "Spannung Optimierer", "Spannung MPPT", `${day} Optimierer`, `${day} Wechselrichter`].map((x) => h("th", {}, x)))),
+        h("tbody", {}, rows)));
+  }
+
+  /** Ertrag je Paneel am gezeigten Tag, mit Anteil am Median im String. */
+  _renderPvRank(v) {
+    const nodes = [];
+    const fromGrid = this._pvToday?.panels || {};
+    const past = Boolean(this._pv48) && this._pv48.day !== null; // die Tageszähler der Optimierer zeigen nur heute
+    const kwh2 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    for (const s of v.strings) {
+      const values = s.members.map((p) => ({ label: p.label, kwh: (past ? null : p.today) ?? fromGrid[p.label] ?? null }));
+      const med = median(values.map((x) => x.kwh));
+      const max = Math.max(0.001, ...values.map((x) => x.kwh ?? 0));
+      if (v.strings.length > 1) nodes.push(h("p", { class: "rank-head" }, s.name ? `String ${s.name}` : "Ohne String"));
+      nodes.push(h("div", { class: "prank", style: `--rows:${Math.ceil(values.length / 2)}` }, values.map((x) => {
+        const ratio = med > 0 && isNum(x.kwh) ? x.kwh / med : null;
+        const weak = med >= 0.05 && isNum(ratio) && ratio < PV_LIMITS.weakRatio;
+        return h("div", { class: `prow${weak ? " weak" : ""}` },
+          h("span", {}, x.label),
+          h("div", { class: "rank-bar" }, h("i", { class: weak ? "k-warn" : "k-pv", style: `width:${Math.max(0.5, ((x.kwh ?? 0) / max) * 100).toFixed(1)}%` })),
+          h("b", {}, isNum(x.kwh) ? `${kwh2.format(x.kwh)} kWh` : "–"),
+          h("small", {}, isNum(ratio) ? `${fmtPct(ratio)}${weak ? " ↓" : ""}` : ""));
+      })));
+    }
+    this.$.vRank.replaceChildren(...nodes,
+      h("p", { class: "foot" }, "Prozent: Anteil am Median der Paneele im selben String. Ein Pfeil markiert Paneele unter 90 %."));
+  }
+
+  /* ------------------------------------------------------- Daten für PV */
+
+  /** 48 Stunden bis zum Ende des gezeigten Tages, bei „7 Tage“ dazu die Woche. */
+  async _loadPv(force = false) {
+    if (!this._snap || !this._hass?.callWS) return;
+    await this._pvEnsureLayout(force);
+    if (!this._pvConfigured()) {
+      this._renderPv();
+      return;
+    }
+    const day = this._day;
+    const metrics = this._pvView === "panels" ? [this._pvMetric] : [];
+    // die Zeitleiste braucht die Messgröße der Kacheln, auch wenn der Verlauf etwas anderes zeigt
+    const tile = this._pvTileMetric !== "power" ? [this._pvTileMetric] : [];
+    try {
+      const set = await this._pvSet(48, 300e3, "5minute", [...new Set([...metrics, ...tile])], day);
+      const week = this._pvRange === 168 ? await this._pvSet(168, 3600e3, "hour", metrics, day) : null;
+      const past = day === null ? null : { day, ...(await this._pvCounters(day)) };
+      if (day !== this._day) return; // inzwischen ein anderer Tag gewählt
+      this._pv48 = set;
+      this._pvToday = this._pvDayFrom(set);
+      this._pvWeek = week;
+      this._pvPast = past;
+    } catch (err) {
+      this.$.vSub.textContent = `Die PV-Daten konnten nicht geladen werden: ${err?.message || err}`;
+    }
+    this._renderPv();
+    this._drawPv();
+    this._drawPvDay();
+    if (Date.now() - (this._pvFindAt || 0) > 30 * 60000) this._pvAnalysisLoad().then(() => this._renderPvFindings());
+  }
+
+  async _pvLoadWeek() {
+    const day = this._day;
+    this.$.vPlots.classList.add("loading");
+    let week = null;
+    try {
+      week = await this._pvSet(168, 3600e3, "hour", this._pvView === "panels" ? [this._pvMetric] : [], day);
+    } catch (_err) {
+      week = null;
+    }
+    this.$.vPlots.classList.remove("loading");
+    if (day !== this._day) return;
+    this._pvWeek = week;
+    this._drawPv();
+  }
+
+  /** Lädt die gewählte Messgröße der Paneele nach, wenn sie im Raster noch fehlt. */
+  async _pvLoadMetric() {
+    const set = this._pvRange === 168 ? this._pvWeek : this._pv48;
+    if (!set || this._pvView !== "panels" || set.panels[this._pvMetric]) return;
+    this.$.vPlots.classList.add("loading");
+    try {
+      await this._pvLoadPanelMetric(set, this._pvMetric);
+    } catch (err) {
+      this.$.vPlots.replaceChildren(h("p", { class: "empty" }, `Die Werte der Paneele konnten nicht geladen werden: ${err?.message || err}`));
+    } finally {
+      this.$.vPlots.classList.remove("loading");
+    }
+  }
+
+  /** Eine Messgröße aller Paneele ins Raster set laden. */
+  async _pvLoadPanelMetric(set, metric) {
+    const panels = this._pvLayout?.panels || [];
+    const ids = panels.map((p) => p.entities[metric]).filter(Boolean);
+    const grids = await this._grids(ids, set.t0, set.t1, set.step, set.n, set.period);
+    set.panels[metric] = new Map(panels.map((p) => [p.label, grids[p.entities[metric]] || new Array(set.n).fill(null)]));
+  }
+
+  /**
+   * Raster für Wechselrichter und Optimierer bis zum Ende des Tages day (null: heute, bis jetzt).
+   * metrics: weitere Messgrößen der Paneele außer der Leistung.
+   */
+  async _pvSet(hours, step, period, metrics = [], day = this._day) {
+    const cfg = this._snap.entities;
+    const { t0, t1, n } = dayWindow(day, hours, step, Date.now());
+    const inv = { total: cfg.ent_pv_power };
+    for (const k of [1, 2]) {
+      inv[`p${k}`] = cfg[`ent_mppt${k}_power`];
+      inv[`v${k}`] = cfg[`ent_mppt${k}_voltage`];
+      inv[`i${k}`] = cfg[`ent_mppt${k}_current`];
+    }
+    const panels = this._pvLayout?.panels || [];
+    const want = new Set(["power", ...metrics]);
+    if (inv.v1 || inv.v2) want.add("voltage_out");
+    const ids = [...new Set([...Object.values(inv), ...panels.flatMap((p) => [...want].map((m) => p.entities[m]))].filter(Boolean))];
+    const grids = await this._grids(ids, t0, t1, step, n, period);
+    const pick = (id, kind) => (id && grids[id]
+      ? grids[id].map((v) => (v === null ? null : kind === "power" ? v * this._powerFactor(id) : v)) : null);
+    const set = { t0, t1, n, step, period, day, at: Date.now(), inv: {}, panels: {} };
+    for (const [key, id] of Object.entries(inv)) set.inv[key] = pick(id, key === "total" || key.startsWith("p") ? "power" : null);
+    for (const k of [1, 2]) {
+      const v = set.inv[`v${k}`];
+      const i = set.inv[`i${k}`];
+      if (!set.inv[`p${k}`] && v && i) set.inv[`p${k}`] = v.map((x, b) => (isNum(x) && isNum(i[b]) ? x * i[b] : null));
+    }
+    if (!set.inv.total && (set.inv.p1 || set.inv.p2)) {
+      set.inv.total = new Array(n).fill(null).map((_x, b) => {
+        const parts = [set.inv.p1?.[b], set.inv.p2?.[b]].filter(isNum);
+        return parts.length ? parts.reduce((x, y) => x + y, 0) : null;
+      });
+    }
+    for (const m of want) {
+      set.panels[m] = new Map(panels.map((p) => [p.label, pick(p.entities[m], m === "power" ? "power" : null) || new Array(n).fill(null)]));
+    }
+    return set;
+  }
+
+  /** Der Tag des Rasters ab Mitternacht: Spitze, Energie je Paneel, je String und gesamt aus dem 5-Minuten-Raster. */
+  _pvDayFrom(set) {
+    const i0 = Math.max(0, Math.round(((set.day ?? midnightOf(Date.now())) - set.t0) / set.step));
+    const factor = set.step / 3.6e9;
+    const sum = (arr) => {
+      if (!arr) return null;
+      let total = 0;
+      let known = false;
+      for (let b = i0; b < set.n; b++) if (isNum(arr[b])) { total += arr[b] * factor; known = true; }
+      return known ? total : null;
+    };
+    let peak = null;
+    const source = set.inv.total || this._pvTigoSum(set, null);
+    for (let b = i0; b < set.n; b++) {
+      if (isNum(source?.[b]) && source[b] > 0 && (!peak || source[b] > peak.w)) peak = { w: source[b], t: set.t0 + (b + 0.5) * set.step };
+    }
+    const powers = set.panels.power || new Map();
+    const panels = {};
+    for (const [label, arr] of powers) panels[label] = sum(arr);
+    const strings = {};
+    for (const s of this._pvStrings()) {
+      const inv = s.mppt ? set.inv[`p${s.mppt}`] : this._pvStrings().length === 1 ? set.inv.total : null;
+      const tigo = s.panels.map((label) => panels[label]).filter(isNum);
+      strings[s.name ?? ""] = { tigo: tigo.length ? tigo.reduce((x, y) => x + y, 0) : null, inv: sum(inv) };
+    }
+    const all = Object.values(panels).filter(isNum);
+    return { peak, panels, strings, inv: sum(set.inv.total), tigo: all.length ? all.reduce((x, y) => x + y, 0) : null };
+  }
+
+  /** Summe der Optimierer je Raster, für einen String (Labels) oder alle (null). */
+  _pvTigoSum(set, labels, metric = "power") {
+    const map = set.panels[metric];
+    if (!map || !map.size) return null;
+    const arrays = [...map.entries()].filter(([label]) => !labels || labels.includes(label)).map(([, arr]) => arr);
+    if (!arrays.length) return null;
+    return new Array(set.n).fill(null).map((_x, b) => {
+      const vals = arrays.map((arr) => arr[b]).filter(isNum);
+      return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
+    });
+  }
+
+  _drawPv() {
+    const host = this.$?.vPlots;
+    const full = this._pvRange === 168 ? this._pvWeek : this._pv48;
+    if (!host || !full || this._tab !== "history") return;
+    const from = this._pvRange === 24 ? dayFrom(full) : 0;
+    const keep = full.n - from;
+    const cut = (arr) => (arr ? arr.slice(from) : null);
+    const g = { t0: full.t0 + from * full.step, t1: full.t1, n: keep, step: full.step };
+    const any = (arr) => Boolean(arr && arr.some((v) => v !== null));
+    const last = (arr) => arr?.findLast((v) => v !== null) ?? null;
+    const hasTigo = Boolean(this._pvLayout?.panels?.length);
+    if (this._pvView === "panels" && hasTigo) {
+      this._drawPvPanels(host, full, g, cut);
+      return;
+    }
+    const strings = this._pvStrings();
+    const fmtV = (x) => `${nf0.format(x)} V`;
+    const fmtA = (x) => `${nf1.format(x)} A`;
+    const line = (vals, cls, name, fmt, extra = {}) => ({ vals, cls, kind: "line", name, fmt, value: fmt(last(vals)), ...extra });
+    const plots = [];
+    const total = cut(full.inv.total);
+    const tigo = cut(this._pvTigoSum(full, null));
+    if (any(total) || any(tigo)) {
+      plots.push({ title: "Leistung in Watt", height: 170, zero: true, series: [
+        any(total) && line(total, "s-pv", this._pvHasInverter() ? "Wechselrichter" : "PV-Anlage", fmtW, { kind: "area" }),
+        any(tigo) && line(tigo, "s-ink", "Optimierer", fmtW, { thin: true }),
+      ].filter(Boolean) });
+    }
+    const volt = [];
+    const amp = [];
+    for (const k of [1, 2]) {
+      const cls = k === 1 ? "s-return" : "s-store";
+      const v = cut(full.inv[`v${k}`]);
+      const i = cut(full.inv[`i${k}`]);
+      if (any(v)) volt.push(line(v, cls, `MPPT ${k}`, fmtV));
+      if (any(i)) amp.push(line(i, cls, `MPPT ${k}`, fmtA));
+      const s = strings.find((x) => x.mppt === k);
+      const vout = s ? cut(this._pvTigoSum(full, s.panels, "voltage_out")) : null;
+      if (any(v) && any(vout)) {
+        volt.push(line(vout, "s-ink", `Optimierer${s.name ? ` String ${s.name}` : ""}`, fmtV, { thin: true, dash: true }));
+      }
+    }
+    const sumNote = volt.some((sr) => sr.cls === "s-ink") ? "Optimierer: Summe der Ausgangsspannungen" : "";
+    if (volt.length) plots.push({ title: "Spannung in Volt", note: sumNote, height: 120, series: volt });
+    if (amp.length) plots.push({ title: "Strom in Ampere", height: 100, zero: true, series: amp });
+    if (!plots.length) {
+      host.replaceChildren(h("p", { class: "empty" }, "Für diesen Zeitraum liegen noch keine PV-Daten vor."));
+      return;
+    }
+    const tips = plots.flatMap((plot) => plot.series);
+    this._stack(host, g, plots, (i) => {
+      const lines = tips.map((sr) => [sr.cls, sr.name, isNum(sr.vals[i]) ? sr.fmt(sr.vals[i]) : "–"]);
+      if (isNum(total?.[i]) && isNum(tigo?.[i]) && total[i] > 50) {
+        lines.push(["s-outdoor", "Unterschied", `${tigo[i] >= total[i] ? "+" : "−"}${fmtPct(Math.abs(tigo[i] / total[i] - 1))}`]);
+      }
+      return lines;
+    });
+  }
+
+  _drawPvPanels(host, full, g, cut) {
+    const metric = PV_METRICS.find((m) => m.key === this._pvMetric) || PV_METRICS[0];
+    const map = full.panels[metric.key];
+    if (!map) {
+      host.replaceChildren(h("p", { class: "empty" }, "Die Werte der Paneele werden geladen."));
+      return;
+    }
+    const strings = this._pvStrings();
+    const series = [];
+    const rows = [...map.entries()].map(([label, arr]) => [label, cut(arr)]);
+    const med = new Array(g.n).fill(null).map((_x, b) => median(rows.map(([, arr]) => arr[b])));
+    for (const [label, arr] of rows) {
+      if (!this._pvSel.has(label) && arr.some(isNum)) series.push({ vals: arr, cls: "s-faint", kind: "line", thin: true });
+    }
+    if (med.some(isNum)) series.push({ vals: med, cls: "s-outdoor", kind: "line", dash: true, name: strings.length > 1 ? "Median aller Paneele" : "Median", value: metric.fmt(med.findLast(isNum)) });
+    const picked = [...this._pvSel.entries()].sort((a, b) => a[1] - b[1]);
+    for (const [label, slot] of picked) {
+      const arr = rows.find(([l]) => l === label)?.[1];
+      if (arr) series.push({ vals: arr, cls: `s-p${slot}`, kind: "line", name: label, value: metric.fmt(arr.findLast(isNum)) });
+    }
+    if (!series.length) {
+      host.replaceChildren(h("p", { class: "empty" }, "Für diesen Zeitraum liegen noch keine Werte der Paneele vor."));
+      return;
+    }
+    this._stack(host, g, [{ title: `${metric.label} je Paneel in ${metric.unit}`, height: 260, zero: metric.key !== "temperature", series }], (i) => {
+      const lines = [];
+      if (picked.length) {
+        for (const [label, slot] of picked) {
+          const arr = rows.find(([l]) => l === label)?.[1];
+          lines.push([`s-p${slot}`, label, isNum(arr?.[i]) ? metric.fmt(arr[i]) : "–"]);
+        }
+      } else {
+        const known = rows.filter(([, arr]) => isNum(arr[i]));
+        if (known.length) {
+          const hi = known.reduce((a, b) => (b[1][i] > a[1][i] ? b : a));
+          const lo = known.reduce((a, b) => (b[1][i] < a[1][i] ? b : a));
+          lines.push(["s-ink", `höchster: ${hi[0]}`, metric.fmt(hi[1][i])], ["s-ink", `niedrigster: ${lo[0]}`, metric.fmt(lo[1][i])]);
+        }
+      }
+      lines.push(["s-outdoor", "Median", isNum(med[i]) ? metric.fmt(med[i]) : "–"]);
+      return lines;
+    });
+  }
+
+  /** Auswertung der letzten 7 Tage aus Stundenwerten der Statistik; für PV und Übersicht. */
+  async _pvAnalysisLoad() {
+    if (!this._snap || !this._hass?.callWS) return [];
+    this._pvFindAt = Date.now();
+    await this._pvEnsureLayout();
+    const cfg = this._snap.entities;
+    const panels = this._pvLayout?.panels || [];
+    if (!panels.length && !this._pvHasInverter() && !cfg.ent_pv_power) {
+      this._pvFind = [];
+      return this._pvFind;
+    }
+    // Sieben Kalendertage: heute und die sechs Tage davor
+    const step = 3600e3;
+    const now = Date.now();
+    const first = new Date(now);
+    first.setHours(0, 0, 0, 0);
+    first.setDate(first.getDate() - 6);
+    const t0 = first.getTime();
+    const n = Math.ceil((now - t0) / step);
+    const t1 = t0 + n * step;
+    const strings = this._pvStrings();
+    const invIds = { total: cfg.ent_pv_power, p1: cfg.ent_mppt1_power, p2: cfg.ent_mppt2_power,
+      v1: cfg.ent_mppt1_voltage, i1: cfg.ent_mppt1_current, v2: cfg.ent_mppt2_voltage, i2: cfg.ent_mppt2_current };
+    const ids = [...new Set([...Object.values(invIds),
+      ...panels.flatMap((p) => [p.entities.power, p.entities.temperature])].filter(Boolean))];
+    let stats = {};
+    try {
+      stats = await this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: new Date(t0).toISOString(),
+        end_time: new Date(t1).toISOString(), statistic_ids: ids, period: "hour", types: ["mean", "min", "max"],
+      }) || {};
+    } catch (_err) {
+      stats = {};
+    }
+    const grid = (id, type, kind) => {
+      if (!id || !stats[id]?.length) return null;
+      const factor = kind === "power" ? this._powerFactor(id) : 1;
+      return rowsToGrid(stats[id].filter((r) => isNum(r[type])).map((r) => [new Date(r.start).getTime(), r[type] * factor]), t0, step, n);
+    };
+    const inv = {};
+    for (const [key, id] of Object.entries(invIds)) inv[key] = grid(id, "mean", key === "total" || key.startsWith("p") ? "power" : null);
+    for (const k of [1, 2]) {
+      if (!inv[`p${k}`] && inv[`v${k}`] && inv[`i${k}`]) inv[`p${k}`] = inv[`v${k}`].map((x, b) => (isNum(x) && isNum(inv[`i${k}`][b]) ? x * inv[`i${k}`][b] : null));
+    }
+    if (!inv.total && (inv.p1 || inv.p2)) {
+      inv.total = new Array(n).fill(null).map((_x, b) => {
+        const parts = [inv.p1?.[b], inv.p2?.[b]].filter(isNum);
+        return parts.length ? parts.reduce((x, y) => x + y, 0) : null;
+      });
+    }
+    const analysis = pvAnalysis({
+      t0, step, n,
+      panels: panels.map((p) => ({
+        label: p.label, string: p.string,
+        power: grid(p.entities.power, "mean", "power") || new Array(n).fill(null),
+        powerMin: grid(p.entities.power, "min", "power"),
+        tempMax: grid(p.entities.temperature, "max"),
+      })),
+      strings: strings.map((s) => ({ ...s, inv: s.mppt ? inv[`p${s.mppt}`] : strings.length === 1 ? inv.total : null })),
+      total: inv.total,
+    });
+    let faults = null;
+    if (cfg.ent_inv_status) {
+      try {
+        const eps = episodes(await this._history(cfg.ent_inv_status, t0, now), (raw) => inverterStatus(raw)?.fault, t0, now);
+        faults = { count: eps.length, minutes: eps.reduce((sum, e) => sum + (e.end - e.start), 0) / 60000 };
+      } catch (_err) {
+        faults = null;
+      }
+    }
+    this._pvFind = pvFindings(analysis, faults);
+    return this._pvFind;
+  }
+
+  _renderPvFindings() {
+    const list = this._pvFind;
+    this.$.vFind.replaceChildren(...(list
+      ? this._findingsNodes(list, "Grundlage: die letzten 7 Tage aus den Stundenwerten der Statistik von Home Assistant. Median: der mittlere Wert der Paneele im selben String. Die Schwellen stehen in der Anleitung.")
+      : [h("p", { class: "empty" }, "Die Auswertung wird geladen.")]));
+  }
+
+  /* ---------------------------------------------------------- PV-Export */
+
+  async _buildPvFile(range, created, say, token) {
+    await this._pvEnsureLayout();
+    const snap = this._snap;
+    const cfg = snap.entities;
+    const step = range.step;
+    const t1 = Math.ceil(created / step) * step;
+    const t0 = t1 - range.hours * 3600e3;
+    const n = Math.round((t1 - t0) / step);
+    const panels = this._pvLayout?.panels || [];
+    const strings = this._pvStrings();
+    const power = (id) => this._powerFactor(id);
+    const sysPlan = [
+      ["wr_pv_leistung_w", cfg.ent_pv_power, "W", "mean", power],
+      ...[1, 2].flatMap((k) => [
+        [`wr_mppt${k}_leistung_w`, cfg[`ent_mppt${k}_power`], "W", "mean", power],
+        [`wr_mppt${k}_spannung_v`, cfg[`ent_mppt${k}_voltage`], "V", "mean"],
+        [`wr_mppt${k}_strom_a`, cfg[`ent_mppt${k}_current`], "A", "mean"],
+      ]),
+      ["wr_netzfrequenz_hz", cfg.ent_grid_frequency, "Hz", "mean"],
+      ["wr_erzeugung_heute_kwh", cfg.ent_pv_energy_today, "kWh", "state"],
+      ["wr_hausverbrauch_heute_kwh", cfg.ent_load_energy_today, "kWh", "state"],
+      ["wr_netzbezug_heute_kwh", cfg.ent_import_energy_today, "kWh", "state"],
+      ["wr_einspeisung_heute_kwh", cfg.ent_export_energy_today, "kWh", "state"],
+    ];
+    const metricIds = panels.flatMap((p) => PV_PANEL_METRICS.map(([key]) => p.entities[key])).filter(Boolean);
+    const meanIds = [...new Set([...sysPlan.filter((x) => x[3] === "mean").map((x) => x[1]), ...metricIds].filter(Boolean))];
+    const stateIds = [...new Set(sysPlan.filter((x) => x[3] === "state").map((x) => x[1]).filter(Boolean))];
+    say(`Lade Statistik für ${meanIds.length + stateIds.length} Sensoren …`);
+    const statGrids = async (ids, type) => {
+      if (!ids.length) return {};
+      const stats = await this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: new Date(t0).toISOString(),
+        end_time: new Date(t1).toISOString(), statistic_ids: ids, period: range.period, types: [type],
+      }) || {};
+      const out = {};
+      let done = 0;
+      for (const id of ids) {
+        const rows = (stats[id] || []).filter((r) => isNum(r[type])).map((r) => [new Date(r.start).getTime(), r[type]]);
+        if (rows.length) {
+          out[id] = rowsToGrid(rows, t0, step, n);
+        } else {
+          say(`Lade Verlauf ${++done}: ${id}`);
+          out[id] = stepSeries(await this._history(id, t0, created), t0, step, n, created);
+        }
+        if (token !== this._exportToken) return null;
+      }
+      return out;
+    };
+    const means = await statGrids(meanIds, "mean");
+    if (!means) return null;
+    const states = await statGrids(stateIds, "state");
+    if (!states) return null;
+    const value = (id, kind, factorFn) => {
+      const arr = (kind === "state" ? states : means)[id];
+      if (!id || !arr) return new Array(n).fill(null);
+      const f = factorFn ? factorFn(id) : 1;
+      return arr.map((v) => (v === null ? null : v * f));
+    };
+    const system = sysPlan.map(([name, id, unit, kind, factorFn]) => ({ name, entity: id, unit, values: value(id, kind, factorFn) }));
+    for (const k of [1, 2]) {
+      const p = system.find((c) => c.name === `wr_mppt${k}_leistung_w`);
+      const v = system.find((c) => c.name === `wr_mppt${k}_spannung_v`).values;
+      const i = system.find((c) => c.name === `wr_mppt${k}_strom_a`).values;
+      if (!p.entity && v.some(isNum) && i.some(isNum)) {
+        p.values = v.map((x, b) => (isNum(x) && isNum(i[b]) ? x * i[b] : null));
+        p.entity = "Spannung × Strom";
+      }
+    }
+    let statusText = new Array(n).fill(null);
+    const faultsByDay = {};
+    if (cfg.ent_inv_status) {
+      say("Lade Status des Wechselrichters …");
+      const rows = await this._history(cfg.ent_inv_status, t0, created);
+      if (token !== this._exportToken) return null;
+      statusText = stepText(rows, t0, step, n, created).map((raw) => inverterStatus(raw)?.text ?? null);
+      for (const e of episodes(rows, (raw) => inverterStatus(raw)?.fault, t0, created)) {
+        for (let t = e.start; t < e.end;) {
+          const d = new Date(t);
+          d.setHours(24, 0, 0, 0);
+          const end = Math.min(e.end, d.getTime());
+          d.setDate(d.getDate() - 1);
+          faultsByDay[d.getTime()] = (faultsByDay[d.getTime()] ?? 0) + Math.round((end - t) / 60000);
+          t = end;
+        }
+      }
+    }
+    system.push({ name: "wr_status", entity: cfg.ent_inv_status, values: statusText });
+    const panelValues = panels.map((p) => ({
+      label: p.label, string: p.string, entities: p.entities,
+      values: Object.fromEntries(PV_PANEL_METRICS.map(([key]) => [key, value(p.entities[key], "mean", key === "power" ? power : null)])),
+    }));
+    const sumOf = (list) => new Array(n).fill(null).map((_x, b) => {
+      const vals = list.map((p) => p.values.power[b]).filter(isNum);
+      return vals.length ? vals.reduce((x, y) => x + y, 0) : null;
+    });
+    if (panels.length) {
+      system.push({ name: "tigo_summe_w", entity: "Summe der Optimierer", unit: "W", values: sumOf(panelValues) });
+      if (strings.length > 1) {
+        for (const s of strings) {
+          system.push({ name: `tigo_string_${s.name ?? "ohne"}_w`, entity: `Summe String ${s.name ?? "ohne"}`, unit: "W",
+            values: sumOf(panelValues.filter((p) => s.panels.includes(p.label))) });
+        }
+      }
+    }
+    const col = (name) => system.find((c) => c.name === name)?.values;
+    const total = col("wr_pv_leistung_w").some(isNum) ? col("wr_pv_leistung_w")
+      : new Array(n).fill(null).map((_x, b) => {
+        const parts = [col("wr_mppt1_leistung_w")[b], col("wr_mppt2_leistung_w")[b]].filter(isNum);
+        return parts.length ? parts.reduce((x, y) => x + y, 0) : null;
+      });
+    say("Werte aus …");
+    const analysis = pvAnalysis({
+      t0, step, n,
+      panels: panelValues.map((p) => ({ label: p.label, string: p.string, power: p.values.power, tempMax: p.values.temperature })),
+      strings: strings.map((s) => ({ ...s, inv: s.mppt ? col(`wr_mppt${s.mppt}_leistung_w`) : strings.length === 1 ? total : null })),
+      total: total.some(isNum) ? total : null,
+    });
+    // Tageswerte der Zähler: Zunahme je Tag aus der Langzeitstatistik
+    const counters = {};
+    const counterIds = {
+      pv: cfg.ent_pv_energy_total || cfg.ent_pv_energy_today,
+      load: cfg.ent_load_energy_total || cfg.ent_load_energy_today,
+      imp: cfg.ent_import_energy_total || cfg.ent_import_energy_today,
+      exp: cfg.ent_export_energy_total || cfg.ent_export_energy_today,
+    };
+    const dayIds = [...new Set(Object.values(counterIds).filter(Boolean))];
+    if (dayIds.length) {
+      try {
+        const stats = await this._hass.callWS({
+          type: "recorder/statistics_during_period", start_time: new Date(analysis.days[0] ?? t0).toISOString(),
+          end_time: new Date(t1).toISOString(), statistic_ids: dayIds, period: "day", types: ["change"],
+        }) || {};
+        for (const [key, id] of Object.entries(counterIds)) {
+          if (!id || !stats[id]) continue;
+          const unit = String(this._hass.states?.[id]?.attributes?.unit_of_measurement || "").toLowerCase();
+          const f = { wh: 0.001, mwh: 1000 }[unit] || 1;
+          counters[key] = Object.fromEntries(stats[id].filter((r) => isNum(r.change)).map((r) => {
+            const d = new Date(r.start);
+            d.setHours(0, 0, 0, 0);
+            return [d.getTime(), r.change * f];
+          }));
+        }
+      } catch (_err) {
+        // ohne Tageswerte der Zähler bleibt nur die aufsummierte Leistung
+      }
+    }
+    const built = buildPvExport({
+      version: snap.version, created, t0, step, n, system, panels: panelValues, analysis, counters, faultsByDay,
+      settings: { tigo_string_mppt1: snap.settings.tigo_string_mppt1, tigo_string_mppt2: snap.settings.tigo_string_mppt2,
+        zuordnung: strings.map((s) => `${s.name ?? "ohne"}=${s.mppt ? `MPPT ${s.mppt}` : "keiner"}`).join(" ") },
+      entities: Object.fromEntries(PV_INVERTER_KEYS.map((key) => [key, cfg[key]])),
+    });
+    if (!panels.length) built.note = "Es wurden keine Tigo-Optimierer gefunden, die Tabellen der Paneele bleiben leer.";
+    else if (!this._pvHasInverter()) built.note = "Für den Wechselrichter ist nichts hinterlegt, seine Spalten bleiben leer.";
+    return built;
+  }
+
+  /* ------------------------------------------------------------- Export */
+
+  _buildExportDialog() {
+    const $ = this.$;
+    this._pvExportRange = PV_EXPORT_RANGES[1];
+    $.expStatus = h("p", { class: "dlg-status", role: "status" });
+    $.expMake = h("button", { class: "solid", onclick: () => this._runExport() }, "Export erstellen");
+    $.expSave = h("button", { class: "solid", hidden: true, onclick: () => this._saveExport() }, "Herunterladen");
+    $.expShare = h("button", { class: "plain", hidden: true, onclick: () => this._shareExport() }, "Teilen");
+    $.expExtra = h("p", {});
+    $.expDialog = h("dialog", { "aria-labelledby": "exp-title" },
+      h("h2", { id: "exp-title" }, "Daten exportieren"),
+      h("p", {}, "Eine CSV-Datei mit vier Tabellen: Wechselrichter und Summe der Optimierer im Zeitraster, jedes Paneel im Zeitraster, Tageswerte je Paneel und Tageswerte der Anlage. Die Zuordnung der Sensoren steht im Kopf der Datei."),
+      h("fieldset", {},
+        h("legend", {}, "Zeitraum"),
+        PV_EXPORT_RANGES.map((r) => h("label", {},
+          h("input", {
+            type: "radio", name: "exp-pv-range", checked: r === this._pvExportRange,
+            onchange: () => { this._pvExportRange = r; this._resetExport(); },
+          }),
+          h("span", { class: "opt" }, r.label, h("span", { class: "sub" }, r.detail))))),
+      $.expExtra,
+      $.expStatus,
+      h("div", { class: "dlg-actions" },
+        h("button", { class: "plain", onclick: () => $.expDialog.close() }, "Schließen"),
+        $.expShare, $.expSave, $.expMake));
+    return $.expDialog;
+  }
+
+  _openExport() {
+    if (!this._cfg) return;
+    const panels = this._pvLayout?.panels?.length || 0;
+    this.$.expExtra.textContent = panels
+      ? `Enthalten sind ${panels} Optimierer mit Leistung, Spannung am Ein- und Ausgang, Strom, Temperatur und PWM.`
+      : "Es wurden keine Tigo-Optimierer gefunden; exportiert wird nur der Wechselrichter.";
+    this._resetExport();
+    this.$.expDialog.showModal();
+  }
+
+  _resetExport() {
+    const $ = this.$;
+    this._export = null;
+    this._exportToken = (this._exportToken || 0) + 1;
+    $.expStatus.textContent = "";
+    $.expStatus.classList.remove("error");
+    $.expMake.hidden = false;
+    $.expMake.disabled = false;
+    $.expSave.hidden = true;
+    $.expShare.hidden = true;
+  }
+
+  async _runExport() {
+    const $ = this.$;
+    const range = this._pvExportRange;
+    const token = this._exportToken;
+    const say = (text, error = false) => {
+      if (token !== this._exportToken) return;
+      $.expStatus.textContent = text;
+      $.expStatus.classList.toggle("error", error);
+    };
+    $.expMake.disabled = true;
+    const created = Date.now();
+    let built;
+    try {
+      built = await this._buildPvFile(range, created, say, token);
+    } catch (err) {
+      say(`Der Export ist fehlgeschlagen: ${err?.message || err}`, true);
+      $.expMake.disabled = false;
+      return;
+    }
+    if (!built || token !== this._exportToken) return;
+    if (!built.rows) {
+      say("Für diesen Zeitraum ist noch nichts aufgezeichnet. Es gibt nichts zu exportieren.", true);
+      $.expMake.disabled = false;
+      return;
+    }
+    const stamp = isoLocal(created);
+    const filename = `solar_pv_${stamp.slice(0, 10)}_${stamp.slice(11, 16).replace(":", "")}_${range.hours}h.csv`;
+    const bytes = new Blob([built.csv]).size;
+    const size = bytes > 1e6 ? `${nf1.format(bytes / 1e6)} MB` : `${nf0.format(Math.max(1, bytes / 1000))} kB`;
+    this._export = { csv: built.csv, filename };
+    const summary = `Fertig: ${nf0.format(built.rows)} Zeitpunkte, ${nf0.format(built.panelRows)} Zeilen für die Paneele, ${nf0.format(built.days)} Tage, ${size}.`;
+    say(built.note ? `${summary} ${built.note}` : summary);
+    $.expMake.hidden = true;
+    $.expSave.hidden = false;
+    let canShare = false;
+    try {
+      canShare = Boolean(navigator.canShare?.({ files: [new File([""], filename, { type: "text/csv" })] }));
+    } catch (_err) {
+      canShare = false;
+    }
+    $.expShare.hidden = !canShare;
+  }
+
+  _saveExport() {
+    if (!this._export) return;
+    const { csv, filename } = this._export;
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = h("a", { href: url, download: filename, hidden: true });
+    this.shadowRoot.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    this.$.expStatus.textContent = `Gespeichert als ${filename}.`;
+  }
+
+  async _shareExport() {
+    if (!this._export) return;
+    const { csv, filename } = this._export;
+    try {
+      await navigator.share({ files: [new File([csv], filename, { type: "text/csv" })], title: "Solar Export" });
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      this.$.expStatus.textContent = `Teilen hat nicht geklappt (${err?.message || err}). Nimm „Herunterladen“.`;
+      this.$.expStatus.classList.add("error");
+    }
+  }
+}
+
+if (!customElements.get("solar-panel")) {
+  customElements.define("solar-panel", SolarPanel);
+}

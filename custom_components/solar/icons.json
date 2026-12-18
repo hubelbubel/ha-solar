@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "optimierer": { "default": "mdi:solar-panel" },
+      "schwaechstes_paneel": { "default": "mdi:solar-panel-large" },
+      "status": { "default": "mdi:solar-power-variant" }
+    }
+  }
+}

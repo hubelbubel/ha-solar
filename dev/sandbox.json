@@ -1,0 +1,138 @@
+{
+  "domain": "solar",
+  "yaml": [
+    "recorder:",
+    "  commit_interval: 1",
+    "history:",
+    "template:",
+    "  - sensor:",
+    "      - name: \"PV Power\"",
+    "        default_entity_id: sensor.pv_power",
+    "        unique_id: sandkasten_pv_power",
+    "        state: \"3120\"",
+    "        unit_of_measurement: \"W\"",
+    "        device_class: power",
+    "        state_class: measurement",
+    "      - name: \"Azzurro Status\"",
+    "        default_entity_id: sensor.azzurro_status",
+    "        unique_id: sandkasten_azzurro_status",
+    "        state: \"2\"",
+    "      - name: \"Azzurro PV1 Spannung\"",
+    "        default_entity_id: sensor.azzurro_pv1_spannung",
+    "        unique_id: sandkasten_azzurro_pv1_spannung",
+    "        state: \"612.4\"",
+    "        unit_of_measurement: \"V\"",
+    "        device_class: voltage",
+    "        state_class: measurement",
+    "      - name: \"Azzurro PV1 Strom\"",
+    "        default_entity_id: sensor.azzurro_pv1_strom",
+    "        unique_id: sandkasten_azzurro_pv1_strom",
+    "        state: \"5.1\"",
+    "        unit_of_measurement: \"A\"",
+    "        device_class: current",
+    "        state_class: measurement",
+    "      - name: \"Azzurro Netz Frequenz\"",
+    "        default_entity_id: sensor.azzurro_netz_frequenz",
+    "        unique_id: sandkasten_azzurro_netz_frequenz",
+    "        state: \"50.01\"",
+    "        unit_of_measurement: \"Hz\"",
+    "        device_class: frequency",
+    "        state_class: measurement",
+    "      - name: \"PV Generation today\"",
+    "        default_entity_id: sensor.pv_generation_today",
+    "        unique_id: sandkasten_pv_generation_today",
+    "        state: \"8.4\"",
+    "        unit_of_measurement: \"kWh\"",
+    "        device_class: energy",
+    "        state_class: total_increasing",
+    "      - name: \"PV Generation total\"",
+    "        default_entity_id: sensor.pv_generation_total",
+    "        unique_id: sandkasten_pv_generation_total",
+    "        state: \"14210.3\"",
+    "        unit_of_measurement: \"kWh\"",
+    "        device_class: energy",
+    "        state_class: total_increasing",
+    "      - name: \"Azzurro Hausverbrauch heute\"",
+    "        default_entity_id: sensor.azzurro_hausverbrauch_heute",
+    "        unique_id: sandkasten_azzurro_hausverbrauch_heute",
+    "        state: \"6.2\"",
+    "        unit_of_measurement: \"kWh\"",
+    "        device_class: energy",
+    "        state_class: total_increasing",
+    "      - name: \"Azzurro Netzeinspeisung heute\"",
+    "        default_entity_id: sensor.azzurro_netzeinspeisung_heute",
+    "        unique_id: sandkasten_azzurro_netzeinspeisung_heute",
+    "        state: \"3.1\"",
+    "        unit_of_measurement: \"kWh\"",
+    "        device_class: energy",
+    "        state_class: total_increasing",
+    "      - name: \"Azzurro Netzbezug heute\"",
+    "        default_entity_id: sensor.azzurro_netzbezug_heute",
+    "        unique_id: sandkasten_azzurro_netzbezug_heute",
+    "        state: \"0.9\"",
+    "        unit_of_measurement: \"kWh\"",
+    "        device_class: energy",
+    "        state_class: total_increasing"
+  ],
+  "flow": [
+    {
+      "ent_pv_power": "sensor.pv_power",
+      "ent_inv_status": "sensor.azzurro_status",
+      "ent_mppt1_power": "sensor.pv_power",
+      "ent_mppt1_voltage": "sensor.azzurro_pv1_spannung",
+      "ent_mppt1_current": "sensor.azzurro_pv1_strom",
+      "ent_grid_frequency": "sensor.azzurro_netz_frequenz",
+      "ent_pv_energy_today": "sensor.pv_generation_today",
+      "ent_pv_energy_total": "sensor.pv_generation_total",
+      "ent_load_energy_today": "sensor.azzurro_hausverbrauch_heute",
+      "ent_import_energy_today": "sensor.azzurro_netzbezug_heute",
+      "ent_export_energy_today": "sensor.azzurro_netzeinspeisung_heute"
+    }
+  ],
+  "settle_s": 5,
+  "shots": [
+    {
+      "name": "ha-handy-integration",
+      "path": "/config/integrations/integration/solar",
+      "size": [
+        390,
+        844
+      ]
+    },
+    {
+      "name": "ha-tablet-integration",
+      "path": "/config/integrations/integration/solar",
+      "size": [
+        820,
+        1180
+      ]
+    },
+    {
+      "name": "ha-handy-jetzt",
+      "path": "/solar?tab=now",
+      "size": [
+        390,
+        844
+      ],
+      "dark": true
+    },
+    {
+      "name": "ha-tablet-jetzt",
+      "path": "/solar?tab=now",
+      "size": [
+        820,
+        1180
+      ],
+      "dark": true
+    },
+    {
+      "name": "ha-handy-verlauf",
+      "path": "/solar?tab=history",
+      "size": [
+        390,
+        844
+      ],
+      "dark": true
+    }
+  ]
+}

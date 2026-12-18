@@ -1,0 +1,113 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up PV system",
+        "description": "Everything is optional; the panel leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. If Energy Hub is set up, its selection is already filled in.",
+        "data": {
+          "ent_pv_power": "PV power",
+          "ent_inv_status": "Inverter status",
+          "ent_mppt1_power": "MPPT 1: power",
+          "ent_mppt1_voltage": "MPPT 1: voltage",
+          "ent_mppt1_current": "MPPT 1: current",
+          "ent_mppt2_power": "MPPT 2: power",
+          "ent_mppt2_voltage": "MPPT 2: voltage",
+          "ent_mppt2_current": "MPPT 2: current",
+          "ent_grid_frequency": "Grid frequency",
+          "ent_pv_energy_today": "Generation today",
+          "ent_pv_energy_total": "Generation total",
+          "ent_load_energy_today": "House consumption today",
+          "ent_load_energy_total": "House consumption total",
+          "ent_import_energy_today": "Grid import today",
+          "ent_import_energy_total": "Grid import total",
+          "ent_export_energy_today": "Grid export today",
+          "ent_export_energy_total": "Grid export total",
+          "tigo_string_mppt1": "Tigo string on MPPT 1",
+          "tigo_string_mppt2": "Tigo string on MPPT 2"
+        },
+        "data_description": {
+          "ent_pv_power": "Total power in W or kW. Empty: sum of the MPPTs.",
+          "ent_inv_status": "Text or code; codes 0 to 7 of ZCS Azzurro and Sofar are translated.",
+          "ent_mppt1_power": "Empty: voltage times current.",
+          "ent_mppt2_power": "Empty: voltage times current.",
+          "ent_pv_energy_today": "Inverter counter in kWh.",
+          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1."
+        }
+      },
+      "reconfigure": {
+        "title": "Change sensors",
+        "data": {
+          "ent_pv_power": "PV power",
+          "ent_inv_status": "Inverter status",
+          "ent_mppt1_power": "MPPT 1: power",
+          "ent_mppt1_voltage": "MPPT 1: voltage",
+          "ent_mppt1_current": "MPPT 1: current",
+          "ent_mppt2_power": "MPPT 2: power",
+          "ent_mppt2_voltage": "MPPT 2: voltage",
+          "ent_mppt2_current": "MPPT 2: current",
+          "ent_grid_frequency": "Grid frequency",
+          "ent_pv_energy_today": "Generation today",
+          "ent_pv_energy_total": "Generation total",
+          "ent_load_energy_today": "House consumption today",
+          "ent_load_energy_total": "House consumption total",
+          "ent_import_energy_today": "Grid import today",
+          "ent_import_energy_total": "Grid import total",
+          "ent_export_energy_today": "Grid export today",
+          "ent_export_energy_total": "Grid export total",
+          "tigo_string_mppt1": "Tigo string on MPPT 1",
+          "tigo_string_mppt2": "Tigo string on MPPT 2"
+        },
+        "data_description": {
+          "ent_pv_power": "Total power in W or kW. Empty: sum of the MPPTs.",
+          "ent_inv_status": "Text or code; codes 0 to 7 of ZCS Azzurro and Sofar are translated.",
+          "ent_mppt1_power": "Empty: voltage times current.",
+          "ent_mppt2_power": "Empty: voltage times current.",
+          "ent_pv_energy_today": "Inverter counter in kWh.",
+          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1."
+        }
+      }
+    },
+    "error": {
+      "nothing_selected": "Select at least one inverter sensor or set up tigo_rs485 first."
+    },
+    "abort": {
+      "already_configured": "Solar is already configured.",
+      "single_instance_allowed": "Solar is already configured.",
+      "reconfigure_successful": "The selection was changed."
+    }
+  },
+  "device": {
+    "anlage": {
+      "name": "PV system"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "optimierer": {
+        "name": "Optimizers reporting"
+      },
+      "schwaechstes_paneel": {
+        "name": "Weakest panel"
+      },
+      "status": {
+        "name": "Inverter status",
+        "state": {
+          "wartet": "Waiting",
+          "prueft": "Checking",
+          "am_netz": "On grid",
+          "notstrom": "Backup",
+          "fehler_behebbar": "Recoverable fault",
+          "fehler_dauerhaft": "Permanent fault",
+          "update": "Update",
+          "selbstladung": "Self charging",
+          "anderer": "Other state"
+        }
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      }
+    }
+  }
+}

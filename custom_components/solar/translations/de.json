@@ -1,0 +1,113 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PV-Anlage einrichten",
+        "description": "Alles ist freiwillig; was fehlt, lässt das Panel weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
+        "data": {
+          "ent_pv_power": "Leistung der PV-Anlage",
+          "ent_inv_status": "Status des Wechselrichters",
+          "ent_mppt1_power": "MPPT 1: Leistung",
+          "ent_mppt1_voltage": "MPPT 1: Spannung",
+          "ent_mppt1_current": "MPPT 1: Strom",
+          "ent_mppt2_power": "MPPT 2: Leistung",
+          "ent_mppt2_voltage": "MPPT 2: Spannung",
+          "ent_mppt2_current": "MPPT 2: Strom",
+          "ent_grid_frequency": "Netzfrequenz",
+          "ent_pv_energy_today": "Erzeugung heute",
+          "ent_pv_energy_total": "Erzeugung gesamt",
+          "ent_load_energy_today": "Hausverbrauch heute",
+          "ent_load_energy_total": "Hausverbrauch gesamt",
+          "ent_import_energy_today": "Netzbezug heute",
+          "ent_import_energy_total": "Netzbezug gesamt",
+          "ent_export_energy_today": "Einspeisung heute",
+          "ent_export_energy_total": "Einspeisung gesamt",
+          "tigo_string_mppt1": "Tigo-String an MPPT 1",
+          "tigo_string_mppt2": "Tigo-String an MPPT 2"
+        },
+        "data_description": {
+          "ent_pv_power": "Gesamtleistung in W oder kW. Leer: Summe der MPPTs.",
+          "ent_inv_status": "Text oder Code; die Codes 0 bis 7 von ZCS Azzurro und Sofar werden übersetzt.",
+          "ent_mppt1_power": "Leer: Spannung mal Strom.",
+          "ent_mppt2_power": "Leer: Spannung mal Strom.",
+          "ent_pv_energy_today": "Zähler des Wechselrichters in kWh.",
+          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1."
+        }
+      },
+      "reconfigure": {
+        "title": "Sensoren ändern",
+        "data": {
+          "ent_pv_power": "Leistung der PV-Anlage",
+          "ent_inv_status": "Status des Wechselrichters",
+          "ent_mppt1_power": "MPPT 1: Leistung",
+          "ent_mppt1_voltage": "MPPT 1: Spannung",
+          "ent_mppt1_current": "MPPT 1: Strom",
+          "ent_mppt2_power": "MPPT 2: Leistung",
+          "ent_mppt2_voltage": "MPPT 2: Spannung",
+          "ent_mppt2_current": "MPPT 2: Strom",
+          "ent_grid_frequency": "Netzfrequenz",
+          "ent_pv_energy_today": "Erzeugung heute",
+          "ent_pv_energy_total": "Erzeugung gesamt",
+          "ent_load_energy_today": "Hausverbrauch heute",
+          "ent_load_energy_total": "Hausverbrauch gesamt",
+          "ent_import_energy_today": "Netzbezug heute",
+          "ent_import_energy_total": "Netzbezug gesamt",
+          "ent_export_energy_today": "Einspeisung heute",
+          "ent_export_energy_total": "Einspeisung gesamt",
+          "tigo_string_mppt1": "Tigo-String an MPPT 1",
+          "tigo_string_mppt2": "Tigo-String an MPPT 2"
+        },
+        "data_description": {
+          "ent_pv_power": "Gesamtleistung in W oder kW. Leer: Summe der MPPTs.",
+          "ent_inv_status": "Text oder Code; die Codes 0 bis 7 von ZCS Azzurro und Sofar werden übersetzt.",
+          "ent_mppt1_power": "Leer: Spannung mal Strom.",
+          "ent_mppt2_power": "Leer: Spannung mal Strom.",
+          "ent_pv_energy_today": "Zähler des Wechselrichters in kWh.",
+          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1."
+        }
+      }
+    },
+    "error": {
+      "nothing_selected": "Wähle mindestens einen Sensor des Wechselrichters oder richte zuerst tigo_rs485 ein."
+    },
+    "abort": {
+      "already_configured": "Solar ist schon eingerichtet.",
+      "single_instance_allowed": "Solar ist schon eingerichtet.",
+      "reconfigure_successful": "Die Auswahl wurde geändert."
+    }
+  },
+  "device": {
+    "anlage": {
+      "name": "PV-Anlage"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "optimierer": {
+        "name": "Optimierer gemeldet"
+      },
+      "schwaechstes_paneel": {
+        "name": "Schwächstes Paneel"
+      },
+      "status": {
+        "name": "Status des Wechselrichters",
+        "state": {
+          "wartet": "Wartet",
+          "prueft": "Prüft",
+          "am_netz": "Am Netz",
+          "notstrom": "Notstrom",
+          "fehler_behebbar": "Behebbarer Fehler",
+          "fehler_dauerhaft": "Dauerhafter Fehler",
+          "update": "Update",
+          "selbstladung": "Selbstladung",
+          "anderer": "Anderer Zustand"
+        }
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      }
+    }
+  }
+}

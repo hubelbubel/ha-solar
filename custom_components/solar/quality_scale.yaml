@@ -1,0 +1,98 @@
+# Selbsteinschätzung. Die Doku-Regeln beziehen sich auf die README (keine Seite auf home-assistant.io).
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: Keine eigenen Aktionen.
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency: done
+  docs-actions:
+    status: exempt
+    comment: Keine eigenen Aktionen.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  entity-event-setup:
+    status: exempt
+    comment: Nur CoordinatorEntity, keine eigenen Abonnements.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure:
+    status: done
+    comment: Prüft, ob ein Sensor oder tigo_rs485 da ist.
+  test-before-setup:
+    status: exempt
+    comment: Keine Verbindung, die beim Start scheitern könnte.
+  unique-config-entry: done
+  # Silber
+  action-exceptions:
+    status: exempt
+    comment: Keine eigenen Aktionen.
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: Kein Optionsfluss, alles über Neu-Konfigurieren (Felder in der README).
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: exempt
+    comment: Die Entitäten bewerten Quellsensoren; fehlen sie, zählen sie als ausgefallen bzw. unbekannt.
+  integration-owner: done
+  log-when-unavailable:
+    status: exempt
+    comment: Keine eigene Verbindung; fehlende Quellsensoren zeigen „–“.
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: Keine Anmeldung, Solar liest nur Entitäten aus Home Assistant.
+  test-coverage: done
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: exempt
+    comment: Kein Gerät im Netz, Solar liest Entitäten anderer Integrationen.
+  discovery-update-info:
+    status: exempt
+    comment: Keine Erkennung.
+  docs-data-update: done
+  docs-examples:
+    status: todo
+    comment: Noch keine Beispiel-Automation mit dem Sensor „Problem“ in der README.
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting:
+    status: todo
+    comment: Noch keine Fehlersuche in der README.
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: Ein Eintrag ist genau ein Gerät; neue Optimierer zeigt das Panel ohne neue Entitäten.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations:
+    status: exempt
+    comment: Keine eigenen Ausnahmen.
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues:
+    status: exempt
+    comment: Noch keine Reparaturhinweise.
+  stale-devices:
+    status: exempt
+    comment: Ein Eintrag ist genau ein Gerät.
+  # Platin
+  async-dependency:
+    status: exempt
+    comment: Keine Bibliothek.
+  inject-websession:
+    status: exempt
+    comment: Spricht kein HTTP.
+  strict-typing: done

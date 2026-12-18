@@ -1,0 +1,75 @@
+name: Prüfen
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Tests (echtes Home Assistant)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements_test.txt
+      - run: pytest tests -q
+      - run: ruff check custom_components tests dev
+      - run: ruff format --check custom_components
+      - run: mypy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/*.mjs
+
+  hassfest:
+    name: Hassfest (Home-Assistant-Vorgaben)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS-Prüfung
+    # Die HACS-Prüfung geht nur bei öffentlichen Repositories.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          ignore: brands description topics
+
+  # Steigt die Version in manifest.json, entsteht nach bestandenen Prüfungen ein Release.
+  # Versionen mit „b“ (etwa 0.2.0b1) werden Vorabversionen: HACS bietet sie nur an,
+  # wenn beim Repository „Beta-Versionen anzeigen“ eingeschaltet ist.
+  # Sein Text ist der Abschnitt der Version aus CHANGELOG.md; den zeigt Home Assistant beim Update.
+  release:
+    name: Release für neue Version
+    needs: [tests, hassfest]
+    # Die Vorlage selbst bekommt keine Releases, nur die daraus entstandenen Integrationen.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !endsWith(github.repository, '-vorlage')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release anlegen oder seinen Text aus CHANGELOG.md aktualisieren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          manifest=$(ls custom_components/*/manifest.json)
+          version=$(jq -r .version "$manifest")
+          awk -v v="$version" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md hat keinen Abschnitt für $version" >&2
+            exit 1
+          fi
+          if gh release view "$version" >/dev/null 2>&1; then
+            gh release edit "$version" --notes-file notes.md
+          else
+            pre=""
+            case "$version" in *b*|*rc*) pre="--prerelease" ;; esac
+            gh release create "$version" $pre --target "$GITHUB_SHA" --title "$(jq -r .name "$manifest") $version" --notes-file notes.md
+          fi
