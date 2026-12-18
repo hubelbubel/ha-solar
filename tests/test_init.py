@@ -106,6 +106,7 @@ async def test_anordnung_aus_dem_energy_hub(
 ) -> None:
     path = Path(hass.config.path(".storage", "energy_hub.state"))
     raw = json.dumps({"version": 1, "data": {"pv_grid": {"A1": [2, 3], "X": "kaputt"}}})
+    await hass.async_add_executor_job(lambda: path.parent.mkdir(parents=True, exist_ok=True))
     await hass.async_add_executor_job(path.write_text, raw)
     try:
         entry.add_to_hass(hass)
