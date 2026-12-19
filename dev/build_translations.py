@@ -64,23 +64,89 @@ FIELDS: dict[str, tuple[T, T]] = {
         ),
     ),
     "tigo_string_mppt2": (("Tigo-String an MPPT 2", "Tigo string on MPPT 2"), ("", "")),
+    "ent_grid_import_total": (
+        ("Netzzähler: Bezug gesamt", "Grid meter: import total"),
+        (
+            "Zählerstand in kWh am Hausanschluss, etwa MT6910 Total_in. Für Netzbezug, Autarkie.",
+            "Meter reading in kWh at the grid connection, e.g. MT6910 Total_in. For import and self-sufficiency.",
+        ),
+    ),
+    "ent_grid_export_total": (
+        ("Netzzähler: Einspeisung gesamt", "Grid meter: export total"),
+        (
+            "Zählerstand in kWh, etwa MT6910 Total_out. Für Einspeisung, Eigenverbrauch und Ersparnis.",
+            "Meter reading in kWh, e.g. MT6910 Total_out. For export, self-consumption and savings.",
+        ),
+    ),
+}
+MODBUS_FIELDS: dict[str, tuple[T, T]] = {
+    "host": (
+        ("Adresse des Wechselrichters", "Inverter address"),
+        (
+            "IP-Adresse oder Name für Modbus TCP, etwa 192.168.20.20. Leer: Solar liest Sensoren, die es schon gibt.",
+            "IP address or host name for Modbus TCP. Empty: Solar reads existing sensors.",
+        ),
+    ),
+    "port": (("Port", "Port"), ("Meist 502.", "Usually 502.")),
+    "unit_id": (("Modbus-Adresse (Slave)", "Modbus unit id"), ("Meist 1.", "Usually 1.")),
+}
+OPTION_FIELDS: dict[str, tuple[T, T]] = {
+    "anschaffungskosten": (
+        ("Anschaffungskosten", "Purchase cost"),
+        ("Für „Amortisation“. 0: keine Angabe.", "For “Payback”. 0: not set."),
+    ),
+    "ersparnis_startwert": (
+        ("Ersparnis vor der Aufzeichnung", "Savings before recording"),
+        (
+            "Was die Anlage gespart hat, bevor Home Assistant die Erzeugung aufgezeichnet hat.",
+            "Savings before Home Assistant recorded the generation.",
+        ),
+    ),
+    "preise": (
+        ("Strompreise", "Electricity prices"),
+        (
+            "Eine Zeile je Preiswechsel: Datum, Bezugspreis und Einspeisevergütung in Cent je kWh, etwa „01.05.2023 32,5 8,2“. Die erste Zeile ist der Start der Rechnung. Gerechnet wird rückwirkend aus der Statistik.",
+            "One line per price change: date, purchase price and feed-in tariff in cents per kWh, e.g. “01.05.2023 32.5 8.2”. The first line starts the calculation, which runs back over the statistics.",
+        ),
+    ),
+}
+
+_MODBUS_STEP = {
+    "title": ("Wechselrichter", "Inverter"),
+    "description": (
+        "Solar liest den ZCS Azzurro HYD selbst per Modbus TCP. Die Modbus-YAML ist danach nicht mehr nötig; ein Reparaturhinweis zieht Verlauf und Statistik auf die neuen Entitäten um.",
+        "Solar reads the ZCS Azzurro HYD itself via Modbus TCP. The Modbus YAML is no longer needed; a repair moves history and statistics to the new entities.",
+    ),
+    "fields": "modbus",
+}
+_SOURCES_STEP = {
+    "title": ("Quellen", "Sources"),
+    "description": (
+        "Alles ist freiwillig; was fehlt, lässt Solar weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
+        "Everything is optional; Solar leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. Without Modbus the inverter sensors are listed here too; if Energy Hub is set up, its selection is already filled in.",
+    ),
+    "fields": "sources",
 }
 CONFIG: dict[str, Any] = {
     "step": {
-        "user": {
-            "title": ("PV-Anlage einrichten", "Set up PV system"),
-            "description": (
-                "Alles ist freiwillig; was fehlt, lässt das Panel weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
-                "Everything is optional; the panel leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. If Energy Hub is set up, its selection is already filled in.",
-            ),
-        },
-        "reconfigure": {"title": ("Sensoren ändern", "Change sensors")},
+        "user": _MODBUS_STEP,
+        "quellen": _SOURCES_STEP,
+        "reconfigure": _MODBUS_STEP,
+        "reconfigure_quellen": _SOURCES_STEP,
     },
     "error": {
         "nothing_selected": (
-            "Wähle mindestens einen Sensor des Wechselrichters oder richte zuerst tigo_rs485 ein.",
-            "Select at least one inverter sensor or set up tigo_rs485 first.",
-        )
+            "Gib die Adresse des Wechselrichters an, wähle einen Sensor oder richte zuerst tigo_rs485 ein.",
+            "Enter the inverter address, select a sensor or set up tigo_rs485 first.",
+        ),
+        "cannot_connect": (
+            "Der Wechselrichter antwortet nicht. Adresse, Port und Modbus-Adresse prüfen.",
+            "The inverter does not answer. Check address, port and unit id.",
+        ),
+        "in_use": (
+            "Diese Adresse nutzt schon eine andere Integration mit anderen Einstellungen.",
+            "Another integration already uses this address with different settings.",
+        ),
     },
     "abort": {
         "already_configured": ("Solar ist schon eingerichtet.", "Solar is already configured."),
@@ -88,15 +154,82 @@ CONFIG: dict[str, Any] = {
             "Solar ist schon eingerichtet.",
             "Solar is already configured.",
         ),
-        "reconfigure_successful": ("Die Auswahl wurde geändert.", "The selection was changed."),
+        "reconfigure_successful": (
+            "Die Einstellungen wurden geändert.",
+            "The settings were changed.",
+        ),
     },
 }
-DEVICE: dict[str, T] = {"anlage": ("PV-Anlage", "PV system")}
+OPTIONS: dict[str, Any] = {
+    "step": {
+        "init": {
+            "title": ("Ersparnis", "Savings"),
+            "description": (
+                "Ersparnis = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung, je Zeitraum mit dem Preis, der damals galt.",
+                "Savings = self-consumption × purchase price + export × feed-in tariff, per period with the price valid then.",
+            ),
+            "fields": "options",
+        }
+    },
+    "error": {
+        "preis_zeile": (
+            "Zeile {zeile} ist nicht lesbar. Form: TT.MM.JJJJ Bezugspreis Vergütung (Cent).",
+            "Line {zeile} cannot be read. Format: DD.MM.YYYY price tariff (cents).",
+        ),
+        "preis_doppelt": ("Ein Datum steht doppelt.", "A date appears twice."),
+    },
+}
+DEVICE: dict[str, T] = {
+    "anlage": ("PV-Anlage", "PV system"),
+    "wechselrichter": ("Wechselrichter", "Inverter"),
+}
+_PERIODS: dict[str, T] = {
+    "heute": ("heute", "today"),
+    "monat": ("Monat", "month"),
+    "jahr": ("Jahr", "year"),
+}
+_MENGEN: dict[str, T] = {
+    "erzeugung": ("Erzeugung", "Generation"),
+    "netzbezug": ("Netzbezug", "Grid import"),
+    "einspeisung": ("Einspeisung", "Grid export"),
+    "eigenverbrauch": ("Eigenverbrauch", "Self-consumption"),
+    "eigenverbrauchsquote": ("Eigenverbrauchsquote", "Self-consumption rate"),
+    "autarkie": ("Autarkie", "Self-sufficiency"),
+}
+WR: dict[str, T] = {
+    "status": ("Statuscode", "Status code"),
+    "netz_frequenz": ("Netzfrequenz", "Grid frequency"),
+    "pv1_spannung": ("PV1 Spannung", "PV1 voltage"),
+    "pv1_strom": ("PV1 Strom", "PV1 current"),
+    "pv1_leistung": ("PV1 Leistung", "PV1 power"),
+    "pv2_spannung": ("PV2 Spannung", "PV2 voltage"),
+    "pv2_strom": ("PV2 Strom", "PV2 current"),
+    "pv2_leistung": ("PV2 Leistung", "PV2 power"),
+    "pv_leistung": ("PV-Leistung", "PV power"),
+    "erzeugung_heute": ("Erzeugung heute", "Generation today"),
+    "erzeugung_gesamt": ("Erzeugung gesamt", "Generation total"),
+    "hausverbrauch_heute": ("Hausverbrauch heute", "House consumption today"),
+    "hausverbrauch_gesamt": ("Hausverbrauch gesamt", "House consumption total"),
+    "netzbezug_heute": ("Netzbezug heute", "Grid import today"),
+    "netzbezug_gesamt": ("Netzbezug gesamt", "Grid import total"),
+    "netzeinspeisung_heute": ("Einspeisung heute", "Grid export today"),
+    "netzeinspeisung_gesamt": ("Einspeisung gesamt", "Grid export total"),
+}
 ENTITIES: dict[str, dict[str, T]] = {
     "sensor": {
         "optimierer": ("Optimierer gemeldet", "Optimizers reporting"),
         "schwaechstes_paneel": ("Schwächstes Paneel", "Weakest panel"),
         "status": ("Status des Wechselrichters", "Inverter status"),
+        **{f"wr_{k}": v for k, v in WR.items()},
+        **{
+            f"{m}_{p}": (f"{mv[0]} {pv[0]}", f"{mv[1]} {pv[1]}")
+            for m, mv in _MENGEN.items()
+            for p, pv in _PERIODS.items()
+        },
+        "ersparnis_heute": ("Ersparnis heute", "Savings today"),
+        "ersparnis_jahr": ("Ersparnis Jahr", "Savings year"),
+        "ersparnis_gesamt": ("Ersparnis gesamt", "Savings total"),
+        "amortisation": ("Amortisation", "Payback"),
     },
     "binary_sensor": {"problem": ("Problem", "Problem")},
 }
@@ -115,6 +248,36 @@ STATES: dict[str, dict[str, dict[str, T]]] = {
         }
     }
 }
+ISSUES: dict[str, Any] = {
+    "azzurro_yaml_aktiv": {
+        "title": ("Modbus-YAML des Wechselrichters entfernen", "Remove the inverter Modbus YAML"),
+        "description": (
+            "Solar liest den Wechselrichter jetzt selbst. {count} Sensoren kommen noch aus der Modbus-YAML (`modbus:` → `azzurro_hyd`). Vorher ein Backup anlegen. Dann den Abschnitt `azzurro_hyd` aus der YAML entfernen und Home Assistant neu starten. Die alten Entitäten **nicht** von Hand löschen: danach bietet Solar an, ihren Verlauf zu übernehmen.",
+            "Solar now reads the inverter itself. {count} sensors still come from the Modbus YAML (`modbus:` → `azzurro_hyd`). Make a backup first. Then remove the `azzurro_hyd` section and restart Home Assistant. Do **not** delete the old entities by hand: Solar then offers to take over their history.",
+        ),
+    },
+    "umzug": {
+        "title": ("Verlauf auf Solar übernehmen", "Move history to Solar"),
+        "fix_flow": {
+            "step": {
+                "confirm": {
+                    "title": ("Verlauf übernehmen", "Move history"),
+                    "description": (
+                        "Solar übernimmt Verlauf und Statistik dieser Entitäten und entfernt die alten Einträge und Helfer:\n\n{liste}\n\nAutomationen, Templates, Dashboards, das Energie-Dashboard und der Energy Hub zeigen danach noch auf alte IDs, wo sich die ID ändert. Diese Stellen bitte von Hand umstellen.",
+                        "Solar takes over history and statistics of these entities and removes the old entries and helpers:\n\n{liste}\n\nAutomations, templates, dashboards, the energy dashboard and Energy Hub still point to old IDs where the ID changes. Please change them by hand.",
+                    ),
+                }
+            },
+            "abort": {
+                "yaml_aktiv": (
+                    "Die Modbus-YAML liefert noch Werte. Erst entfernen und neu starten.",
+                    "The Modbus YAML still delivers values. Remove it and restart first.",
+                ),
+                "not_loaded": ("Solar ist nicht geladen.", "Solar is not loaded."),
+            },
+        },
+    },
+}
 EXCEPTIONS: dict[str, T] = {}
 
 
@@ -127,19 +290,37 @@ def pick(value: Any, lang: int) -> Any:
     return value
 
 
+def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
+    source = {
+        "modbus": MODBUS_FIELDS,
+        "sources": FIELDS,
+        "options": OPTION_FIELDS,
+    }[kind]
+    data = {k: v[0][lang] for k, v in source.items()}
+    desc = {k: v[1][lang] for k, v in source.items() if v[1][lang]}
+    return data, desc
+
+
+def _steps(section: dict[str, Any], lang: int) -> dict[str, Any]:
+    out = pick({k: v for k, v in section.items()}, lang)
+    for step_id, step in section["step"].items():
+        kind = step["fields"]
+        del out["step"][step_id]["fields"]
+        out["step"][step_id]["data"], out["step"][step_id]["data_description"] = _fields(kind, lang)
+    return out
+
+
 def build(lang: int) -> dict[str, Any]:
-    config = pick(CONFIG, lang)
-    for step in config["step"].values():
-        step["data"] = {k: v[0][lang] for k, v in FIELDS.items()}
-        step["data_description"] = {k: v[1][lang] for k, v in FIELDS.items() if v[1][lang]}
     entity = {p: {k: {"name": v[lang]} for k, v in e.items()} for p, e in ENTITIES.items()}
     for platform, keys in STATES.items():
         for key, states in keys.items():
             entity[platform][key]["state"] = {s: v[lang] for s, v in states.items()}
     out: dict[str, Any] = {
-        "config": config,
+        "config": _steps(CONFIG, lang),
+        "options": _steps(OPTIONS, lang),
         "device": {k: {"name": v[lang]} for k, v in DEVICE.items()},
         "entity": entity,
+        "issues": pick(ISSUES, lang),
     }
     if EXCEPTIONS:
         out["exceptions"] = {k: {"message": v[lang]} for k, v in EXCEPTIONS.items()}

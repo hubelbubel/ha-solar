@@ -1,6 +1,6 @@
 {
   "domain": "solar",
-  "name": "Solar",
+  "name": "Azzurro Solar",
   "codeowners": [
     "@hubelbubel"
   ],
@@ -8,15 +8,21 @@
   "dependencies": [
     "frontend",
     "http",
+    "modbus",
     "panel_custom",
     "recorder",
+    "repairs",
     "websocket_api"
   ],
   "documentation": "https://github.com/hubelbubel/ha-solar",
   "integration_type": "service",
-  "iot_class": "calculated",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/hubelbubel/ha-solar/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.0"
+  "version": "0.2.0b1",
+  "loggers": [
+    "modbus_connection",
+    "tmodbus"
+  ]
 }

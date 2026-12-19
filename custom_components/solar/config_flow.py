@@ -1,38 +1,69 @@
-"""Einrichtung: Sensoren des Wechselrichters wählen, Tigo-Strings den MPPTs zuordnen.
+"""Einrichtung: Wechselrichter per Modbus (oder Sensoren wählen), Netzzähler, Tigo-Strings.
 
+Schritt 1 fragt nach der Adresse des Wechselrichters (ZCS Azzurro HYD, Modbus TCP). Leer
+lassen heißt: Solar liest Sensoren, die es schon gibt; Schritt 2 fragt dann nach ihnen.
 Ist der Energy Hub eingerichtet, übernimmt das Formular dessen Auswahl; sonst schlägt es die
 Namen einer Modbus-Konfiguration für ZCS Azzurro vor, soweit es die Entitäten gibt.
+Die Optionen nehmen Strompreise und Anschaffungskosten für die Ersparnis auf.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+import logging
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     TextSelector,
+    TextSelectorConfig,
 )
+from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
 from .const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_UNIT_ID,
+    DEFAULT_PORT,
+    DEFAULT_UNIT_ID,
     DOMAIN,
     ENERGY_HUB_DOMAIN,
     ENTITY_KEYS,
+    GRID_KEYS,
+    GRID_SUGGESTIONS,
     INVERTER_FIELDS,
+    OPT_KOSTEN,
+    OPT_PREISE,
+    OPT_STARTWERT,
     SETTING_KEYS,
     SUGGESTIONS,
     TIGO_DOMAIN,
 )
+from .geraet.azzurro import STATUS_ADDRESS
+from .geraet.bilanz import parse_preise
 
-TITLE = "Solar"
+_LOGGER = logging.getLogger(__name__)
+
+TITLE = "Azzurro Solar"
 
 
 def suggestions(hass: HomeAssistant) -> dict[str, str]:
     """Vorbelegung: Auswahl des Energy Hub, sonst vorhandene Azzurro-Entitäten."""
+    grid = {key: eid for key, eid in GRID_SUGGESTIONS.items() if hass.states.get(eid) is not None}
     hub = hass.config_entries.async_entries(ENERGY_HUB_DOMAIN)
     if hub:
         conf = {**hub[0].data, **hub[0].options}
@@ -42,37 +73,80 @@ def suggestions(hass: HomeAssistant) -> dict[str, str]:
             if conf.get(key) and (key in SETTING_KEYS or hass.states.get(str(conf[key])))
         }
         if any(key in taken for key in ENTITY_KEYS):
-            return taken
-    return {key: eid for key, eid in SUGGESTIONS.items() if hass.states.get(eid) is not None}
-
-
-def _schema(defaults: Mapping[str, Any]) -> probatio.Schema:
-    fields: dict[Any, Any] = {}
-    # Ohne Filter nach Geräteklasse: Sensoren aus einer Modbus-YAML haben oft keine.
-    config = EntitySelectorConfig(domain="sensor")
-    for key, _device_class in INVERTER_FIELDS:
-        default = defaults.get(key)
-        marker = probatio.Optional(
-            key, description={"suggested_value": default} if default else None
-        )
-        fields[marker] = EntitySelector(config)
-    for key in SETTING_KEYS:
-        default = defaults.get(key)
-        fields[
-            probatio.Optional(key, description={"suggested_value": default} if default else None)
-        ] = TextSelector()
-    return probatio.Schema(fields)
-
-
-def _clean(user_input: Mapping[str, Any]) -> dict[str, str]:
+            return {**taken, **grid}
     return {
-        key: str(value).strip() for key, value in user_input.items() if value and str(value).strip()
+        **{key: eid for key, eid in SUGGESTIONS.items() if hass.states.get(eid) is not None},
+        **grid,
     }
 
 
-def _check(hass: HomeAssistant, data: Mapping[str, str]) -> str | None:
-    """Fehlerschlüssel oder None. Es braucht einen Sensor des Wechselrichters oder tigo_rs485."""
-    if any(key in data for key in ENTITY_KEYS):
+def _optional(key: str, default: Any) -> probatio.Optional:
+    return probatio.Optional(
+        key, description={"suggested_value": default} if default not in (None, "") else None
+    )
+
+
+def _number(minimum: int, maximum: int) -> NumberSelector:
+    return NumberSelector(
+        NumberSelectorConfig(min=minimum, max=maximum, step=1, mode=NumberSelectorMode.BOX)
+    )
+
+
+def _modbus_schema(defaults: Mapping[str, Any]) -> probatio.Schema:
+    return probatio.Schema(
+        {
+            _optional(CONF_HOST, defaults.get(CONF_HOST)): TextSelector(),
+            probatio.Required(
+                CONF_PORT, default=int(defaults.get(CONF_PORT, DEFAULT_PORT))
+            ): _number(1, 65535),
+            probatio.Required(
+                CONF_UNIT_ID, default=int(defaults.get(CONF_UNIT_ID, DEFAULT_UNIT_ID))
+            ): _number(1, 247),
+        }
+    )
+
+
+def _sources_schema(defaults: Mapping[str, Any], modbus: bool) -> probatio.Schema:
+    fields: dict[Any, Any] = {}
+    # Ohne Filter nach Geräteklasse: Sensoren aus einer Modbus-YAML haben oft keine.
+    config = EntitySelectorConfig(domain="sensor")
+    if not modbus:
+        for key, _device_class in INVERTER_FIELDS:
+            fields[_optional(key, defaults.get(key))] = EntitySelector(config)
+    for key in GRID_KEYS:
+        fields[_optional(key, defaults.get(key))] = EntitySelector(config)
+    for key in SETTING_KEYS:
+        fields[_optional(key, defaults.get(key))] = TextSelector()
+    return probatio.Schema(fields)
+
+
+def _clean(user_input: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in user_input.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[key] = int(value)
+        elif value and str(value).strip():
+            out[key] = str(value).strip()
+    return out
+
+
+async def async_probe(hass: HomeAssistant, data: Mapping[str, Any]) -> str | None:
+    """Liest den Status des Wechselrichters; Rückgabe: Fehlerschlüssel oder None."""
+    params = ModbusTcpParams(host=str(data[CONF_HOST]), port=int(data[CONF_PORT]))
+    try:
+        async with async_get_temporary_unit(hass, params, int(data[CONF_UNIT_ID])) as unit:
+            await unit.read_holding_registers(STATUS_ADDRESS, 1)
+    except HomeAssistantError:
+        return "in_use"
+    except (ModbusError, OSError, TimeoutError) as err:
+        _LOGGER.debug("Wechselrichter nicht erreichbar: %s", err)
+        return "cannot_connect"
+    return None
+
+
+def _check(hass: HomeAssistant, data: Mapping[str, Any]) -> str | None:
+    """Fehlerschlüssel oder None. Es braucht Modbus, einen Sensor oder tigo_rs485."""
+    if data.get(CONF_HOST) or any(key in data for key in ENTITY_KEYS):
         return None
     if hass.config_entries.async_entries(TIGO_DOMAIN):
         return None
@@ -83,32 +157,131 @@ class SolarConfigFlow(ConfigFlow, domain=DOMAIN):
     """Richtet die PV-Anlage ein; es gibt nur einen Eintrag."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    def __init__(self) -> None:
+        self._modbus: dict[str, Any] = {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> SolarOptionsFlow:
+        return SolarOptionsFlow()
+
+    async def _modbus_step(
+        self, step_id: str, next_step: str, user_input: dict[str, Any] | None, defaults: Any
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             data = _clean(user_input)
+            if not data.get(CONF_HOST) or not (error := await async_probe(self.hass, data)):
+                self._modbus = data if data.get(CONF_HOST) else {}
+                step = (
+                    self.async_step_quellen
+                    if next_step == "quellen"
+                    else self.async_step_reconfigure_quellen
+                )
+                return await step()
+            errors["base"] = error
+            defaults = data
+        return self.async_show_form(
+            step_id=step_id, data_schema=_modbus_schema(defaults), errors=errors
+        )
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        return await self._modbus_step("user", "quellen", user_input, {})
+
+    async def async_step_quellen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        modbus = bool(self._modbus)
+        if user_input is not None:
+            data = {**self._modbus, **_clean(user_input)}
             if error := _check(self.hass, data):
                 errors["base"] = error
             else:
-                await self.async_set_unique_id(DOMAIN)
-                self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=TITLE, data=data)
         defaults = _clean(user_input) if user_input is not None else suggestions(self.hass)
-        return self.async_show_form(step_id="user", data_schema=_schema(defaults), errors=errors)
+        return self.async_show_form(
+            step_id="quellen", data_schema=_sources_schema(defaults, modbus), errors=errors
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
+        return await self._modbus_step(
+            "reconfigure", "reconfigure_quellen", user_input, dict(entry.data)
+        )
+
+    async def async_step_reconfigure_quellen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
+        modbus = bool(self._modbus)
         if user_input is not None:
-            data = _clean(user_input)
+            data = {**self._modbus, **_clean(user_input)}
+            if modbus:
+                # Felder des Wechselrichters setzt Solar selbst (eigene Entitäten)
+                data.update({k: v for k, v in entry.data.items() if k in ENTITY_KEYS})
             if error := _check(self.hass, data):
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(entry, data=data)
         defaults = _clean(user_input) if user_input is not None else dict(entry.data)
+        if not any(defaults.get(key) for key in GRID_KEYS):
+            defaults.update({k: v for k, v in suggestions(self.hass).items() if k in GRID_KEYS})
         return self.async_show_form(
-            step_id="reconfigure", data_schema=_schema(defaults), errors=errors
+            step_id="reconfigure_quellen",
+            data_schema=_sources_schema(defaults, modbus),
+            errors=errors,
+        )
+
+
+class SolarOptionsFlow(OptionsFlowWithReload):
+    """Strompreise und Anschaffungskosten für die Ersparnis."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        placeholders = {"zeile": ""}
+        if user_input is not None:
+            text = str(user_input.get(OPT_PREISE) or "")
+            try:
+                parse_preise(text)
+            except ValueError as err:
+                line = int(err.args[0]) if err.args else 0
+                errors[OPT_PREISE] = "preis_doppelt" if line == 0 else "preis_zeile"
+                placeholders["zeile"] = str(line)
+            else:
+                return self.async_create_entry(
+                    data={
+                        OPT_KOSTEN: float(user_input.get(OPT_KOSTEN) or 0),
+                        OPT_STARTWERT: float(user_input.get(OPT_STARTWERT) or 0),
+                        OPT_PREISE: text.strip(),
+                    }
+                )
+        current = user_input or self.config_entry.options
+        money = NumberSelector(
+            NumberSelectorConfig(
+                min=0, max=1_000_000, step=0.01, mode=NumberSelectorMode.BOX,
+                unit_of_measurement="€",
+            )
+        )  # fmt: skip
+        schema = probatio.Schema(
+            {
+                probatio.Optional(OPT_KOSTEN, default=current.get(OPT_KOSTEN, 0)): money,
+                probatio.Optional(OPT_STARTWERT, default=current.get(OPT_STARTWERT, 0)): money,
+                _optional(OPT_PREISE, current.get(OPT_PREISE)): TextSelector(
+                    TextSelectorConfig(multiline=True)
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=placeholders,
         )

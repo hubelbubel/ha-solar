@@ -2,8 +2,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "PV-Anlage einrichten",
-        "description": "Alles ist freiwillig; was fehlt, lässt das Panel weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
+        "title": "Wechselrichter",
+        "description": "Solar liest den ZCS Azzurro HYD selbst per Modbus TCP. Die Modbus-YAML ist danach nicht mehr nötig; ein Reparaturhinweis zieht Verlauf und Statistik auf die neuen Entitäten um.",
+        "data": {
+          "host": "Adresse des Wechselrichters",
+          "port": "Port",
+          "unit_id": "Modbus-Adresse (Slave)"
+        },
+        "data_description": {
+          "host": "IP-Adresse oder Name für Modbus TCP, etwa 192.168.20.20. Leer: Solar liest Sensoren, die es schon gibt.",
+          "port": "Meist 502.",
+          "unit_id": "Meist 1."
+        }
+      },
+      "quellen": {
+        "title": "Quellen",
+        "description": "Alles ist freiwillig; was fehlt, lässt Solar weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
         "data": {
           "ent_pv_power": "Leistung der PV-Anlage",
           "ent_inv_status": "Status des Wechselrichters",
@@ -23,7 +37,9 @@
           "ent_export_energy_today": "Einspeisung heute",
           "ent_export_energy_total": "Einspeisung gesamt",
           "tigo_string_mppt1": "Tigo-String an MPPT 1",
-          "tigo_string_mppt2": "Tigo-String an MPPT 2"
+          "tigo_string_mppt2": "Tigo-String an MPPT 2",
+          "ent_grid_import_total": "Netzzähler: Bezug gesamt",
+          "ent_grid_export_total": "Netzzähler: Einspeisung gesamt"
         },
         "data_description": {
           "ent_pv_power": "Gesamtleistung in W oder kW. Leer: Summe der MPPTs.",
@@ -31,11 +47,28 @@
           "ent_mppt1_power": "Leer: Spannung mal Strom.",
           "ent_mppt2_power": "Leer: Spannung mal Strom.",
           "ent_pv_energy_today": "Zähler des Wechselrichters in kWh.",
-          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1."
+          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1.",
+          "ent_grid_import_total": "Zählerstand in kWh am Hausanschluss, etwa MT6910 Total_in. Für Netzbezug, Autarkie.",
+          "ent_grid_export_total": "Zählerstand in kWh, etwa MT6910 Total_out. Für Einspeisung, Eigenverbrauch und Ersparnis."
         }
       },
       "reconfigure": {
-        "title": "Sensoren ändern",
+        "title": "Wechselrichter",
+        "description": "Solar liest den ZCS Azzurro HYD selbst per Modbus TCP. Die Modbus-YAML ist danach nicht mehr nötig; ein Reparaturhinweis zieht Verlauf und Statistik auf die neuen Entitäten um.",
+        "data": {
+          "host": "Adresse des Wechselrichters",
+          "port": "Port",
+          "unit_id": "Modbus-Adresse (Slave)"
+        },
+        "data_description": {
+          "host": "IP-Adresse oder Name für Modbus TCP, etwa 192.168.20.20. Leer: Solar liest Sensoren, die es schon gibt.",
+          "port": "Meist 502.",
+          "unit_id": "Meist 1."
+        }
+      },
+      "reconfigure_quellen": {
+        "title": "Quellen",
+        "description": "Alles ist freiwillig; was fehlt, lässt Solar weg. Die Tigo-Optimierer findet Solar selbst, wenn tigo_rs485 eingerichtet ist. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl schon eingetragen.",
         "data": {
           "ent_pv_power": "Leistung der PV-Anlage",
           "ent_inv_status": "Status des Wechselrichters",
@@ -55,7 +88,9 @@
           "ent_export_energy_today": "Einspeisung heute",
           "ent_export_energy_total": "Einspeisung gesamt",
           "tigo_string_mppt1": "Tigo-String an MPPT 1",
-          "tigo_string_mppt2": "Tigo-String an MPPT 2"
+          "tigo_string_mppt2": "Tigo-String an MPPT 2",
+          "ent_grid_import_total": "Netzzähler: Bezug gesamt",
+          "ent_grid_export_total": "Netzzähler: Einspeisung gesamt"
         },
         "data_description": {
           "ent_pv_power": "Gesamtleistung in W oder kW. Leer: Summe der MPPTs.",
@@ -63,22 +98,51 @@
           "ent_mppt1_power": "Leer: Spannung mal Strom.",
           "ent_mppt2_power": "Leer: Spannung mal Strom.",
           "ent_pv_energy_today": "Zähler des Wechselrichters in kWh.",
-          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1."
+          "tigo_string_mppt1": "Name des Strings wie in tigo_rs485, zum Beispiel A. Leer: ein einziger String gehört zu MPPT 1.",
+          "ent_grid_import_total": "Zählerstand in kWh am Hausanschluss, etwa MT6910 Total_in. Für Netzbezug, Autarkie.",
+          "ent_grid_export_total": "Zählerstand in kWh, etwa MT6910 Total_out. Für Einspeisung, Eigenverbrauch und Ersparnis."
         }
       }
     },
     "error": {
-      "nothing_selected": "Wähle mindestens einen Sensor des Wechselrichters oder richte zuerst tigo_rs485 ein."
+      "nothing_selected": "Gib die Adresse des Wechselrichters an, wähle einen Sensor oder richte zuerst tigo_rs485 ein.",
+      "cannot_connect": "Der Wechselrichter antwortet nicht. Adresse, Port und Modbus-Adresse prüfen.",
+      "in_use": "Diese Adresse nutzt schon eine andere Integration mit anderen Einstellungen."
     },
     "abort": {
       "already_configured": "Solar ist schon eingerichtet.",
       "single_instance_allowed": "Solar ist schon eingerichtet.",
-      "reconfigure_successful": "Die Auswahl wurde geändert."
+      "reconfigure_successful": "Die Einstellungen wurden geändert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ersparnis",
+        "description": "Ersparnis = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung, je Zeitraum mit dem Preis, der damals galt.",
+        "data": {
+          "anschaffungskosten": "Anschaffungskosten",
+          "ersparnis_startwert": "Ersparnis vor der Aufzeichnung",
+          "preise": "Strompreise"
+        },
+        "data_description": {
+          "anschaffungskosten": "Für „Amortisation“. 0: keine Angabe.",
+          "ersparnis_startwert": "Was die Anlage gespart hat, bevor Home Assistant die Erzeugung aufgezeichnet hat.",
+          "preise": "Eine Zeile je Preiswechsel: Datum, Bezugspreis und Einspeisevergütung in Cent je kWh, etwa „01.05.2023 32,5 8,2“. Die erste Zeile ist der Start der Rechnung. Gerechnet wird rückwirkend aus der Statistik."
+        }
+      }
+    },
+    "error": {
+      "preis_zeile": "Zeile {zeile} ist nicht lesbar. Form: TT.MM.JJJJ Bezugspreis Vergütung (Cent).",
+      "preis_doppelt": "Ein Datum steht doppelt."
     }
   },
   "device": {
     "anlage": {
       "name": "PV-Anlage"
+    },
+    "wechselrichter": {
+      "name": "Wechselrichter"
     }
   },
   "entity": {
@@ -102,11 +166,149 @@
           "selbstladung": "Selbstladung",
           "anderer": "Anderer Zustand"
         }
+      },
+      "wr_status": {
+        "name": "Statuscode"
+      },
+      "wr_netz_frequenz": {
+        "name": "Netzfrequenz"
+      },
+      "wr_pv1_spannung": {
+        "name": "PV1 Spannung"
+      },
+      "wr_pv1_strom": {
+        "name": "PV1 Strom"
+      },
+      "wr_pv1_leistung": {
+        "name": "PV1 Leistung"
+      },
+      "wr_pv2_spannung": {
+        "name": "PV2 Spannung"
+      },
+      "wr_pv2_strom": {
+        "name": "PV2 Strom"
+      },
+      "wr_pv2_leistung": {
+        "name": "PV2 Leistung"
+      },
+      "wr_pv_leistung": {
+        "name": "PV-Leistung"
+      },
+      "wr_erzeugung_heute": {
+        "name": "Erzeugung heute"
+      },
+      "wr_erzeugung_gesamt": {
+        "name": "Erzeugung gesamt"
+      },
+      "wr_hausverbrauch_heute": {
+        "name": "Hausverbrauch heute"
+      },
+      "wr_hausverbrauch_gesamt": {
+        "name": "Hausverbrauch gesamt"
+      },
+      "wr_netzbezug_heute": {
+        "name": "Netzbezug heute"
+      },
+      "wr_netzbezug_gesamt": {
+        "name": "Netzbezug gesamt"
+      },
+      "wr_netzeinspeisung_heute": {
+        "name": "Einspeisung heute"
+      },
+      "wr_netzeinspeisung_gesamt": {
+        "name": "Einspeisung gesamt"
+      },
+      "erzeugung_heute": {
+        "name": "Erzeugung heute"
+      },
+      "erzeugung_monat": {
+        "name": "Erzeugung Monat"
+      },
+      "erzeugung_jahr": {
+        "name": "Erzeugung Jahr"
+      },
+      "netzbezug_heute": {
+        "name": "Netzbezug heute"
+      },
+      "netzbezug_monat": {
+        "name": "Netzbezug Monat"
+      },
+      "netzbezug_jahr": {
+        "name": "Netzbezug Jahr"
+      },
+      "einspeisung_heute": {
+        "name": "Einspeisung heute"
+      },
+      "einspeisung_monat": {
+        "name": "Einspeisung Monat"
+      },
+      "einspeisung_jahr": {
+        "name": "Einspeisung Jahr"
+      },
+      "eigenverbrauch_heute": {
+        "name": "Eigenverbrauch heute"
+      },
+      "eigenverbrauch_monat": {
+        "name": "Eigenverbrauch Monat"
+      },
+      "eigenverbrauch_jahr": {
+        "name": "Eigenverbrauch Jahr"
+      },
+      "eigenverbrauchsquote_heute": {
+        "name": "Eigenverbrauchsquote heute"
+      },
+      "eigenverbrauchsquote_monat": {
+        "name": "Eigenverbrauchsquote Monat"
+      },
+      "eigenverbrauchsquote_jahr": {
+        "name": "Eigenverbrauchsquote Jahr"
+      },
+      "autarkie_heute": {
+        "name": "Autarkie heute"
+      },
+      "autarkie_monat": {
+        "name": "Autarkie Monat"
+      },
+      "autarkie_jahr": {
+        "name": "Autarkie Jahr"
+      },
+      "ersparnis_heute": {
+        "name": "Ersparnis heute"
+      },
+      "ersparnis_jahr": {
+        "name": "Ersparnis Jahr"
+      },
+      "ersparnis_gesamt": {
+        "name": "Ersparnis gesamt"
+      },
+      "amortisation": {
+        "name": "Amortisation"
       }
     },
     "binary_sensor": {
       "problem": {
         "name": "Problem"
+      }
+    }
+  },
+  "issues": {
+    "azzurro_yaml_aktiv": {
+      "title": "Modbus-YAML des Wechselrichters entfernen",
+      "description": "Solar liest den Wechselrichter jetzt selbst. {count} Sensoren kommen noch aus der Modbus-YAML (`modbus:` → `azzurro_hyd`). Vorher ein Backup anlegen. Dann den Abschnitt `azzurro_hyd` aus der YAML entfernen und Home Assistant neu starten. Die alten Entitäten **nicht** von Hand löschen: danach bietet Solar an, ihren Verlauf zu übernehmen."
+    },
+    "umzug": {
+      "title": "Verlauf auf Solar übernehmen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Verlauf übernehmen",
+            "description": "Solar übernimmt Verlauf und Statistik dieser Entitäten und entfernt die alten Einträge und Helfer:\n\n{liste}\n\nAutomationen, Templates, Dashboards, das Energie-Dashboard und der Energy Hub zeigen danach noch auf alte IDs, wo sich die ID ändert. Diese Stellen bitte von Hand umstellen."
+          }
+        },
+        "abort": {
+          "yaml_aktiv": "Die Modbus-YAML liefert noch Werte. Erst entfernen und neu starten.",
+          "not_loaded": "Solar ist nicht geladen."
+        }
       }
     }
   }

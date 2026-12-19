@@ -1,0 +1,206 @@
+"""Solar liest den Wechselrichter selbst: Entitäten, IDs, Lesefehler, Zählerschutz, Bilanz."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder.statistics import async_import_statistics
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from modbus_connection import ModbusTimeoutError
+from modbus_connection.mock import MockModbusUnit
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.components.diagnostics import (
+    get_diagnostics_for_config_entry,
+)
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
+
+from .conftest import u32
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await hass.config.async_update(language="de")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int = 11) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_entitaeten_mit_neuen_ids(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, zaehler: None
+) -> None:
+    await _setup(hass, modbus_entry)
+    assert hass.states.get("sensor.azzurro_pv1_leistung").state == "3120"
+    assert hass.states.get("sensor.azzurro_pv_leistung").state == "3120"
+    assert hass.states.get("sensor.azzurro_pv1_spannung").state == "612.4"
+    assert hass.states.get("sensor.azzurro_netz_frequenz").state == "50.01"
+    total = hass.states.get("sensor.azzurro_erzeugung_gesamt")
+    assert total.state == "14210.3"
+    assert total.attributes["state_class"] == "total_increasing"
+    assert total.attributes["unit_of_measurement"] == "kWh"
+    assert hass.states.get("sensor.azzurro_erzeugung_heute").state == "8.4"
+    assert hass.states.get("sensor.azzurro_netzeinspeisung_gesamt").state == "5432.1"
+    assert hass.states.get("sensor.azzurro_status").state == "2"
+    assert hass.states.get("sensor.pv_anlage_status_des_wechselrichters").state == "am_netz"
+    # MPPT 2 ist leer: abgeschaltet
+    registry = er.async_get(hass)
+    assert registry.async_get("sensor.azzurro_pv2_leistung").disabled_by is not None
+    # Bilanz aus dem Netzzähler gibt es, die Ersparnis erst mit Preisen
+    assert hass.states.get("sensor.solar_erzeugung_monat") is not None
+    assert hass.states.get("sensor.solar_autarkie_heute") is not None
+    assert hass.states.get("sensor.solar_ersparnis_gesamt") is None
+    # Panel und Übersicht lesen die eigenen Entitäten
+    assert modbus_entry.data["ent_pv_power"] == "sensor.azzurro_pv_leistung"
+    assert modbus_entry.data["ent_pv_energy_today"] == "sensor.azzurro_erzeugung_heute"
+    assert "ent_mppt2_power" not in modbus_entry.data
+
+
+async def test_lesefehler_macht_nur_den_wechselrichter_unverfuegbar(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    wr: MockModbusUnit,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _setup(hass, modbus_entry)
+    wr.fail_requests(ModbusTimeoutError("keine Antwort"))
+    await _tick(hass, freezer)
+    assert hass.states.get("sensor.azzurro_pv1_leistung").state == "unavailable"
+    assert hass.states.get("binary_sensor.pv_anlage_problem").state == "off"
+    wr.fail_requests(None)
+    await _tick(hass, freezer)
+    assert hass.states.get("sensor.azzurro_pv1_leistung").state == "3120"
+
+
+async def test_zaehler_fallen_nicht_durch_lesefehler(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    wr: MockModbusUnit,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(
+        dt_util.as_utc(datetime(2026, 12, 19, 14, 0, tzinfo=dt_util.get_default_time_zone()))
+    )
+    await _setup(hass, modbus_entry)
+    wr.holding[1670] = u32(0)
+    wr.holding[1668] = u32(0)
+    await _tick(hass, freezer)
+    assert hass.states.get("sensor.azzurro_erzeugung_gesamt").state == "14210.3"
+    assert hass.states.get("sensor.azzurro_erzeugung_heute").state == "8.4"
+    wr.holding[1670] = u32(142110)
+    await _tick(hass, freezer)
+    assert hass.states.get("sensor.azzurro_erzeugung_gesamt").state == "14211.0"
+
+
+async def test_tageszaehler_um_mitternacht_zurueck(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    wr: MockModbusUnit,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tz = dt_util.get_default_time_zone()
+    freezer.move_to(dt_util.as_utc(datetime(2026, 12, 19, 22, 59, 50, tzinfo=tz)))
+    await _setup(hass, modbus_entry)
+    wr.holding[1668] = u32(0)
+    await modbus_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.azzurro_erzeugung_heute").state == "8.4"  # 22:59:50
+    freezer.tick(timedelta(hours=1, seconds=20))
+    await modbus_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.azzurro_erzeugung_heute").state == "0.0"
+
+
+def _hourly(start: datetime, hours: int, per_hour: float, base: float) -> list[dict]:
+    return [
+        {
+            "start": start + timedelta(hours=i),
+            "state": base + per_hour * (i + 1),
+            "sum": per_hour * (i + 1),
+        }
+        for i in range(hours)
+    ]
+
+
+def _meta(statistic_id: str) -> dict:
+    return {
+        "mean_type": StatisticMeanType.NONE,
+        "has_sum": True,
+        "name": None,
+        "source": "recorder",
+        "statistic_id": statistic_id,
+        "unit_class": "energy",
+        "unit_of_measurement": "kWh",
+    }
+
+
+async def test_bilanz_und_ersparnis_aus_der_statistik(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    zaehler: None,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    tz = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=tz)
+    freezer.move_to(dt_util.as_utc(now))
+    # Erzeugung 2 kWh/h, Einspeisung 0,5 kWh/h, Bezug 0,25 kWh/h, ab 1.12. 0 Uhr
+    start = datetime(2026, 12, 1, tzinfo=tz)
+    hours = int((now.replace(minute=0) - start).total_seconds() // 3600)
+    async_import_statistics(
+        hass, _meta("sensor.azzurro_erzeugung_gesamt"), _hourly(start, hours, 2.0, 14000)
+    )
+    async_import_statistics(
+        hass,
+        _meta("sensor.stromverbrauch_haus_mt6910_total_out"),
+        _hourly(start, hours, 0.5, 6000),
+    )
+    async_import_statistics(
+        hass,
+        _meta("sensor.stromverbrauch_haus_mt6910_total_in"),
+        _hourly(start, hours, 0.25, 13000),
+    )
+    await async_wait_recording_done(hass)
+    modbus_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        modbus_entry,
+        options={"preise": "01.11.2026 30 8", "anschaffungskosten": 10000},
+    )
+    await _setup(hass, modbus_entry)
+
+    # 18 Tage + 12 Stunden im Dezember, davon 12 Stunden heute
+    assert float(hass.states.get("sensor.solar_erzeugung_monat").state) == pytest.approx(888)
+    assert float(hass.states.get("sensor.solar_einspeisung_heute").state) == pytest.approx(6)
+    assert float(hass.states.get("sensor.solar_eigenverbrauch_heute").state) == pytest.approx(18)
+    assert float(hass.states.get("sensor.solar_eigenverbrauchsquote_monat").state) == 75
+    # Autarkie = 1,5 ÷ (1,5 + 0,25)
+    assert float(hass.states.get("sensor.solar_autarkie_jahr").state) == pytest.approx(85.7)
+    # Ersparnis: 666 kWh × 0,30 € + 222 kWh × 0,08 €
+    gesamt = hass.states.get("sensor.solar_ersparnis_gesamt")
+    assert float(gesamt.state) == pytest.approx(666 * 0.30 + 222 * 0.08, abs=0.01)
+    assert gesamt.attributes["abschnitte"][0]["ab"] == "2026-11-01"
+    amort = hass.states.get("sensor.solar_amortisation")
+    assert float(amort.state) == pytest.approx(2.2)
+    assert amort.attributes["voraussichtlich_abbezahlt"] is not None
+
+
+async def test_diagnose_mit_modbus(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, zaehler: None, hass_client: Any
+) -> None:
+    await _setup(hass, modbus_entry)
+    result = await get_diagnostics_for_config_entry(hass, hass_client, modbus_entry)
+    assert result["data"]["host"] == "**REDACTED**"
+    assert result["modbus"]["ok"] is True
+    assert result["modbus"]["werte"]["erzeugung_gesamt"] == 14210.3
+    assert result["quellen_bilanz"]["erzeugung"] == "sensor.azzurro_erzeugung_gesamt"
+    assert result["umzug_offen"] == []

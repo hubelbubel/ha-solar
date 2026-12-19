@@ -1,29 +1,51 @@
-# Solar
+# Azzurro Solar
 
-Panel „Solar“ für Home Assistant: was das Dach gerade liefert, jedes Tigo-Paneel als Kachel an seinem Platz auf dem Dach, Verlauf, Vergleich zwischen Wechselrichter und Optimierern, eine Auswertung der letzten 7 Tage und ein CSV-Export. Dazu drei Entitäten für Automationen und Benachrichtigungen. Solar ersetzt den Bereich „PV“ des Energy Hub, der sich ab 1.0 auf den PV-Überschuss konzentriert.
+Panel „Azzurro Solar“ für Home Assistant: was das Dach gerade liefert, jedes Tigo-Paneel als Kachel an seinem Platz auf dem Dach, Verlauf, Vergleich zwischen Wechselrichter und Optimierern, eine Auswertung der letzten 7 Tage und ein CSV-Export. Solar liest den Wechselrichter ZCS Azzurro HYD selbst per Modbus TCP und rechnet Monats- und Jahreszähler, Eigenverbrauch, Autarkie und die Ersparnis mit den Strompreisen, die zur jeweiligen Zeit galten. Dazu Entitäten für Automationen und Benachrichtigungen. Solar ersetzt den Bereich „PV“ des Energy Hub, der sich ab 1.0 auf den PV-Überschuss konzentriert.
 
 > [!WARNING]
 > **Nutzung auf eigene Gefahr.** Privates, inoffizielles Projekt. Für Probleme, Fehlfunktionen oder Schäden an Geräten, Anlagen, Gebäuden oder anderen Dingen, die durch die Nutzung entstehen, wird keine Haftung und keine Verantwortung übernommen. Es gilt die MIT-Lizenz ohne jede Gewährleistung (siehe `LICENSE`).
 
 ## Was Solar braucht
 
-Solar spricht selbst kein Modbus und keinen Tigo-Bus. Es liest Entitäten, die schon in Home Assistant sind:
-
 | Quelle | Wofür | Nötig |
 |---|---|---|
-| Sensoren des Wechselrichters (etwa ZCS Azzurro über eine Modbus-Konfiguration) | Leistung, MPPT, Status, Tageszähler | einer davon oder Tigo |
+| ZCS Azzurro HYD per Modbus TCP (Solar liest selbst) | Leistung, MPPT, Status, Zähler des Wechselrichters | einer davon oder Tigo |
+| oder Sensoren, die es schon gibt (etwa eine Modbus-YAML) | wie oben | einer davon oder Tigo |
 | Integration `tigo_rs485` | Leistung, Spannung, Strom, Temperatur je Optimierer | einer davon oder Wechselrichter |
-| Recorder (Standard in HA) | Verlauf, Zeitleiste, Auswertung, Export | ja |
+| Netzzähler mit Gesamtständen in kWh (etwa Tasmota MT6910) | Netzbezug, Einspeisung, Eigenverbrauch, Autarkie, Ersparnis | nein |
+| Recorder (Standard in HA) | Verlauf, Bilanz und Ersparnis aus der Langzeitstatistik | ja |
+
+Solar nutzt die gemeinsame Modbus-Verbindung von Home Assistant (keine eigene Bibliothek).
 
 ## Einrichtung
 
-Einstellungen → Geräte & Dienste → Integration hinzufügen → „Solar“. Es gibt nur einen Eintrag.
+Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro Solar“. Es gibt nur einen Eintrag. Ändern: Eintrag → drei Punkte → „Neu konfigurieren“.
 
-- Ist der Energy Hub eingerichtet, übernimmt das Formular seine Auswahl für Wechselrichter und Strings.
-- Sonst schlägt es die Namen aus der Modbus-Konfiguration unten vor, soweit es die Entitäten gibt.
-- Ohne Wechselrichter-Sensor und ohne tigo_rs485 lässt sich nichts anlegen.
-- Ändern: Eintrag → drei Punkte → „Neu konfigurieren“.
-- Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
+1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
+2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
+3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung.
+
+Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
+
+### Register (Holding, aus der Modbus-YAML der Anlage)
+
+| Register | Wert | Typ | Faktor | Entität |
+|---|---|---|---|---|
+| 1028 | Statuscode 0–7 | uint16 | 1 | `sensor.azzurro_status` |
+| 1156 | Netzfrequenz | uint16 | 0,01 Hz | `sensor.azzurro_netz_frequenz` |
+| 1412 / 1413 / 1414 | PV1 Spannung / Strom / Leistung | uint16 | 0,1 V / 0,01 A / 10 W | `sensor.azzurro_pv1_spannung`, `_pv1_strom`, `_pv1_leistung` |
+| 1415 / 1416 / 1417 | PV2 Spannung / Strom / Leistung | uint16 | 0,1 V / 0,01 A / 10 W | `sensor.azzurro_pv2_…` (abgeschaltet) |
+| – | PV-Leistung = PV1 + PV2 | – | – | `sensor.azzurro_pv_leistung` |
+| 1668 / 1670 | Erzeugung heute / gesamt | uint32 | 0,01 / 0,1 kWh | `sensor.azzurro_erzeugung_heute`, `_gesamt` |
+| 1672 / 1674 | Hausverbrauch heute / gesamt | uint32 | 0,01 / 0,1 kWh | `sensor.azzurro_hausverbrauch_heute`, `_gesamt` |
+| 1676 / 1678 | Netzbezug heute / gesamt | uint32 | 0,01 / 0,1 kWh | `sensor.azzurro_netzbezug_heute`, `_gesamt` |
+| 1680 / 1682 | Einspeisung heute / gesamt | uint32 | 0,01 / 0,1 kWh | `sensor.azzurro_netzeinspeisung_heute`, `_gesamt` |
+
+Gelesen wird alle 10 Sekunden in vier Blöcken (1028, 1156, 1412–1417, 1668–1683). uint32: hohes Wort zuerst.
+
+Schutz der Zähler: Ein Zähler darf nur steigen. Ein Lesefehler (0 oder Sprung nach unten) würde in der Statistik als Rücksetzen gelten und danach den ganzen Stand noch einmal zählen; Solar verwirft ihn. Die Tageszähler setzt der Wechselrichter um Mitternacht zurück; das nimmt Solar zwischen 23 und 2 Uhr an.
+
+### Ohne Modbus
 
 | Feld | Beispiel (Azzurro-YAML) | Register |
 |---|---|---|
@@ -33,12 +55,31 @@ Einstellungen → Geräte & Dienste → Integration hinzufügen → „Solar“.
 | MPPT 2 Leistung / Spannung / Strom | `sensor.azzurro_pv2_leistung`, `…_pv2_spannung`, `…_pv2_strom` | 1417, 1415, 1416 |
 | Netzfrequenz | `sensor.azzurro_netz_frequenz` | 1156 |
 | Erzeugung heute / gesamt | `sensor.pv_generation_today`, `sensor.pv_generation_total` | 1668, 1670 |
-| Hausverbrauch heute / gesamt | `sensor.azzurro_hausverbrauch_heute`, `…_gesamt` | 1672, 1674 |
-| Netzbezug heute / gesamt | `sensor.azzurro_netzbezug_heute`, `…_gesamt` | 1676, 1678 |
-| Einspeisung heute / gesamt | `sensor.azzurro_netzeinspeisung_heute`, `…_gesamt` | 1680, 1682 |
-| Tigo-String an MPPT 1 / 2 | `A` | – |
+| Hausverbrauch, Netzbezug, Einspeisung heute / gesamt | `sensor.azzurro_…_heute`, `…_gesamt` | 1672–1682 |
 
-Register 1414 ist die Leistung von PV1. Hängen alle Module an MPPT 1, ist das die ganze Anlage; sonst fehlt PV2 in „PV-Leistung“. Ohne Feld „PV-Leistung“ rechnet Solar die Summe der MPPT.
+Register 1414 ist die Leistung von PV1. Ohne Feld „PV-Leistung“ rechnet Solar die Summe der MPPT.
+
+## Umzug von der Modbus-YAML und den Helfern
+
+Home Assistant führt Verlauf und Langzeitstatistik unter der Entitäts-ID. Benennt man eine Entität im Entitätsregister um, zieht der Recorder beides auf die neue ID um, solange es die neue ID noch nicht gibt. Darauf baut der Umzug:
+
+1. Backup anlegen.
+2. Solar mit Modbus einrichten (oder neu konfigurieren). Entitäten, die einen Vorgänger haben, legt Solar noch nicht an.
+3. Reparaturhinweis „Modbus-YAML des Wechselrichters entfernen“: den Abschnitt `azzurro_hyd` aus der YAML nehmen, Home Assistant neu starten. Die alten Entitäten **nicht** von Hand löschen.
+4. Reparaturhinweis „Verlauf auf Solar übernehmen“ bestätigen. Solar benennt die alten Entitäten auf die neuen IDs um (der Verlauf wandert mit), entfernt die alten Einträge und die Helfer und legt seine Entitäten an.
+5. Wo sich die ID ändert, Automationen, Templates, Dashboards, Energie-Dashboard und Energy Hub von Hand umstellen.
+
+| Alt | Herkunft | Neu |
+|---|---|---|
+| `sensor.pv_power` | YAML, unique_id `pv_power` | `sensor.azzurro_pv1_leistung` |
+| `sensor.pv_generation_today` | YAML, `pv_power_today` | `sensor.azzurro_erzeugung_heute` |
+| `sensor.pv_generation_total` | YAML, `pv_power_total` | `sensor.azzurro_erzeugung_gesamt` |
+| `sensor.azzurro_*` (13 weitere) | YAML | gleiche ID |
+| `sensor.statistik_solarstrom_monatlich` | Helfer Verbrauchszähler | `sensor.solar_erzeugung_monat` |
+| `sensor.statistik_solarstrom_jahrlich` | Helfer Verbrauchszähler | `sensor.solar_erzeugung_jahr` |
+| `sensor.statistik_solarstrom_taglich` | Helfer Verbrauchszähler | entfällt (gleich `sensor.azzurro_erzeugung_heute`), Verlauf bleibt in der Datenbank |
+
+Erkannt werden die YAML-Sensoren an ihrer unique_id, die Helfer an ihrer Entitäts-ID. Die Werte der neuen Monats- und Jahreszähler rechnet Solar aus der Statistik des Gesamtzählers; ein stehengebliebener Helfer wird dabei richtiggestellt.
 
 ## Panel
 
@@ -76,11 +117,54 @@ Am Gerät „PV-Anlage“:
 | Status des Wechselrichters | `wartet`, `prueft`, `am_netz`, `notstrom`, `fehler_behebbar`, `fehler_dauerhaft`, `update`, `selbstladung`, `anderer` (Diagnose) | Codes 0–7 von ZCS Azzurro |
 | Problem | an bei Fehler des Wechselrichters (Code 4, 5) oder einem Optimierer ≤ 1 W bei Licht; Attribut `probleme` | wie oben |
 
-Aktualisiert wird alle 30 Sekunden.
+Am Gerät „Wechselrichter“ (nur mit Modbus): die Register oben.
+
+### Bilanz
+
+Aus der Langzeitstatistik der Gesamtzähler, alle 5 Minuten neu abgefragt, dazwischen um den Zuwachs der Zähler ergänzt. Innerhalb eines Zeitraums steigen die Zähler nur. Zeiträume: heute (ab 0 Uhr), Monat (ab dem 1.), Jahr (ab 1. Januar).
+
+| Entität | Rechnung | Quelle | Zeiträume |
+|---|---|---|---|
+| `sensor.solar_erzeugung_monat`, `_jahr` | Änderung „Erzeugung gesamt“ | Wechselrichter | Monat, Jahr |
+| `sensor.solar_netzbezug_*` | Änderung „Bezug gesamt“ | Netzzähler | heute, Monat, Jahr (Jahr abgeschaltet) |
+| `sensor.solar_einspeisung_*` | Änderung „Einspeisung gesamt“ | Netzzähler | heute, Monat, Jahr (Jahr abgeschaltet) |
+| `sensor.solar_eigenverbrauch_*` | Erzeugung − Einspeisung (ins Haus oder in den Akku) | beide | heute, Monat, Jahr |
+| `sensor.solar_eigenverbrauchsquote_*` | Eigenverbrauch ÷ Erzeugung, in % | beide | heute, Monat, Jahr |
+| `sensor.solar_autarkie_*` | Eigenverbrauch ÷ (Eigenverbrauch + Netzbezug), in % | beide | heute, Monat, Jahr |
+
+### Ersparnis
+
+Nur mit Strompreisen in den Optionen. Eine Zeile je Preiswechsel: `TT.MM.JJJJ Bezugspreis Vergütung` in Cent je kWh, etwa:
+
+```
+01.05.2023 32,5 8,2
+01.01.2025 29 7,9
+```
+
+Die erste Zeile ist der Start der Rechnung. Für jeden Abschnitt zwischen zwei Preiswechseln gilt:
+
+| Größe | Rechnung |
+|---|---|
+| Ersparnis | Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung |
+| Einspeisung | Netzzähler; fehlt dessen Statistik im Abschnitt, der Zähler des Wechselrichters |
+| Ersparnis gesamt | Summe aller Abschnitte + „Ersparnis vor der Aufzeichnung“ |
+| Amortisation | Ersparnis gesamt ÷ Anschaffungskosten, in % |
+| voraussichtlich abbezahlt | offener Betrag ÷ Ersparnis der letzten 365 Tage |
+
+| Entität | Wert |
+|---|---|
+| `sensor.solar_ersparnis_heute`, `_jahr`, `_gesamt` | € (gesamt mit Attribut `abschnitte` je Preis) |
+| `sensor.solar_amortisation` | %, Attribute `anschaffungskosten`, `ersparnis`, `offen`, `ersparnis_letzte_365_tage`, `voraussichtlich_abbezahlt` |
+
+Gerechnet wird rückwirkend, soweit die Langzeitstatistik reicht (Home Assistant hebt Stundenwerte unbegrenzt auf). Was davor lag, gehört in „Ersparnis vor der Aufzeichnung“.
+
+Aktualisiert wird alle 10 Sekunden, die Bilanz alle 5 Minuten.
 
 ## Bekannte Grenzen
 
-- Noch nie an der echten Anlage gelaufen. Die Tests laufen mit erfundenen Werten.
+- Noch nie an der echten Anlage gelaufen. Die Tests laufen mit erfundenen Werten und einem simulierten Wechselrichter.
+- Die Register stammen aus der Modbus-YAML, die an der Anlage lief; weitere (Temperatur, Netzleistung live) erst nach einer Probelesung.
+- Eigenverbrauch zählt, was in den Akku ging, ohne Verluste beim Laden und Entladen.
 - Die Zeitleiste und frühere Tage brauchen die Statistik des Recorders; 5-Minuten-Werte hebt Home Assistant 10 Tage auf, danach springen Stundenwerte ein.
 - Benachrichtigungen bringt Solar nicht selbst mit; dafür den Sensor „Problem“ in einer Automation nutzen.
 
@@ -100,4 +184,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.1.0. 23 Python-Tests und 21 Node-Tests.
+Version 0.2.0b1. 43 Python-Tests und 21 Node-Tests.

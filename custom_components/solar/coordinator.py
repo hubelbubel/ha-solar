@@ -1,31 +1,47 @@
-"""Liest alle 30 s die Optimierer und den Wechselrichter aus Home Assistant und bewertet sie."""
+"""Liest Wechselrichter (per Modbus oder aus Entitäten) und Optimierer, rechnet die Bilanz."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistic_during_period
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+from modbus_connection import ModbusError, ModbusUnit
 
 from .const import (
+    BILANZ_INTERVAL,
+    CONF_HOST,
     DOMAIN,
     ENERGY_HUB_STORE,
+    ENT_EXPORT_ENERGY_TOTAL,
+    ENT_GRID_EXPORT,
+    ENT_GRID_IMPORT,
     ENT_INV_STATUS,
+    ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
+    OPT_KOSTEN,
+    OPT_PREISE,
+    OPT_STARTWERT,
     SCAN_INTERVAL,
     SETTING_KEYS,
     STORE_KEY,
     STORE_VERSION,
     TIGO_DOMAIN,
 )
+from .geraet import bilanz as b
 from .geraet.anlage import Lage, Paneel, Status, inverter_status, lage
+from .geraet.azzurro import REGISTERS, decode, plausible, read_raw
 from .geraet.tigo import RegistryEntity, build_layout
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,6 +49,14 @@ _LOGGER = logging.getLogger(__name__)
 type SolarConfigEntry = ConfigEntry[SolarCoordinator]
 
 _GAP = ("", "unknown", "unavailable", "none")
+
+# Mengen der Bilanz; die Einspeisung des Wechselrichters ist nur Ersatz für die Ersparnis
+QUELLEN = (b.ERZEUGUNG, b.NETZBEZUG, b.EINSPEISUNG)
+EINSPEISUNG_WR = "einspeisung_wr"
+
+
+def azzurro_unique_id(entry_id: str, key: str) -> str:
+    return f"{entry_id}_azzurro_{key}"
 
 
 @dataclass
@@ -42,6 +66,14 @@ class Daten:
     layout: dict[str, Any] = field(default_factory=dict)
     lage: Lage = field(default_factory=Lage)
     status: Status | None = None
+    werte: dict[str, float | None] = field(default_factory=dict)
+    """Werte des Wechselrichters per Modbus; leer ohne Modbus oder bei Lesefehler."""
+    modbus_ok: bool | None = None
+    """None: Solar liest nicht selbst per Modbus."""
+    bilanz: dict[str, float | None] = field(default_factory=dict)
+    """Schlüssel „menge_zeitraum“, etwa ``erzeugung_monat`` oder ``autarkie_heute``."""
+    starts: dict[str, datetime] = field(default_factory=dict)
+    ersparnis: b.Ersparnis | None = None
 
 
 def _number(state: str | None, unit: str | None = None) -> float | None:
@@ -51,7 +83,7 @@ def _number(state: str | None, unit: str | None = None) -> float | None:
         value = float(state)
     except ValueError:
         return None
-    factor = {"kw": 1000.0, "mw": 1e6}.get((unit or "").lower(), 1.0)
+    factor = {"kw": 1000.0, "mw": 1e6, "wh": 0.001}.get((unit or "").lower(), 1.0)
     return value * factor
 
 
@@ -60,24 +92,76 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
 
     config_entry: SolarConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: SolarConfigEntry) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: SolarConfigEntry, unit: ModbusUnit | None = None
+    ) -> None:
         super().__init__(
             hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL
         )
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, STORE_KEY)
         self.grid: dict[str, list[int]] = {}
         self.grid_from_energy_hub = False
+        self.unit = unit
+        self._werte: dict[str, float | None] = {}
+        self._modbus_failed = False
+        self._monoton = b.Monoton()
+        self._bilanz_at: datetime | None = None
+        self._starts: dict[str, datetime] = {}
+        self._basis: dict[tuple[str, str], float | None] = {}
+        self._basis_total: dict[str, float | None] = {}
+        self._ersparnis: b.Ersparnis | None = None
+
+    @property
+    def conf(self) -> dict[str, Any]:
+        return {**self.config_entry.data, **self.config_entry.options}
+
+    @property
+    def modbus(self) -> bool:
+        return self.unit is not None or bool(self.config_entry.data.get(CONF_HOST))
 
     @property
     def entities(self) -> dict[str, str]:
-        """Gewählte Entitäten des Wechselrichters, nur die belegten."""
-        conf = {**self.config_entry.data, **self.config_entry.options}
+        """Gewählte Entitäten des Wechselrichters, nur die belegten.
+
+        Liest Solar selbst per Modbus, stehen hier die eigenen Entitäten (siehe
+        ``async_sync_entities`` in ``__init__``).
+        """
+        conf = self.conf
         return {key: conf[key] for key in ENTITY_KEYS if conf.get(key)}
 
     @property
     def settings(self) -> dict[str, str]:
-        conf = {**self.config_entry.data, **self.config_entry.options}
+        conf = self.conf
         return {key: str(conf.get(key) or "") for key in SETTING_KEYS}
+
+    @property
+    def preise(self) -> list[b.Preis]:
+        try:
+            return b.parse_preise(str(self.conf.get(OPT_PREISE) or ""))
+        except ValueError:
+            return []
+
+    def own_entity_id(self, unique_id: str) -> str | None:
+        return er.async_get(self.hass).async_get_entity_id("sensor", DOMAIN, unique_id)
+
+    def sources(self) -> dict[str, str]:
+        """Statistik-IDs der Gesamtzähler für die Bilanz."""
+        conf = self.conf
+        entry_id = self.config_entry.entry_id
+        out: dict[str, str | None] = {
+            b.ERZEUGUNG: conf.get(ENT_PV_ENERGY_TOTAL),
+            b.NETZBEZUG: conf.get(ENT_GRID_IMPORT),
+            b.EINSPEISUNG: conf.get(ENT_GRID_EXPORT),
+            EINSPEISUNG_WR: conf.get(ENT_EXPORT_ENERGY_TOTAL),
+        }
+        if self.modbus:
+            for quelle, key in (
+                (b.ERZEUGUNG, "erzeugung_gesamt"),
+                (EINSPEISUNG_WR, "netzeinspeisung_gesamt"),
+            ):
+                if own := self.own_entity_id(azzurro_unique_id(entry_id, key)):
+                    out[quelle] = own
+        return {k: str(v) for k, v in out.items() if v}
 
     async def _async_setup(self) -> None:
         stored = await self.store.async_load()
@@ -123,19 +207,169 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             return None
         return _number(state.state, state.attributes.get("unit_of_measurement"))
 
+    async def _async_read_modbus(self) -> bool:
+        """Liest den Wechselrichter; Zähler nehmen nur plausible Werte an."""
+        assert self.unit is not None
+        try:
+            raw = await read_raw(self.unit.read_holding_registers)
+        except ModbusError as err:
+            if not self._modbus_failed:
+                _LOGGER.warning("Wechselrichter nicht lesbar: %s", err)
+            self._modbus_failed = True
+            self._werte = {}
+            return False
+        if self._modbus_failed:
+            _LOGGER.info("Wechselrichter wieder lesbar")
+        self._modbus_failed = False
+        new = decode(raw)
+        hour = dt_util.now().hour
+        for reg in REGISTERS:
+            old = self._werte.get(reg.key)
+            if not plausible(reg, old, new.get(reg.key), hour):
+                _LOGGER.debug("%s: %s → %s verworfen", reg.key, old, new.get(reg.key))
+                new[reg.key] = old
+        self._werte = new
+        return True
+
+    def _total(self, quelle: str, entity_id: str) -> float | None:
+        """Aktueller Stand eines Gesamtzählers in kWh."""
+        if quelle == b.ERZEUGUNG and self.unit is not None and not self._modbus_failed:
+            return self._werte.get("erzeugung_gesamt")
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return _number(state.state, state.attributes.get("unit_of_measurement"))
+
+    async def _change(self, statistic_id: str, start: datetime, end: datetime) -> float | None:
+        """Änderung eines Zählers in kWh laut Langzeitstatistik; None ohne Statistik."""
+        result = await get_instance(self.hass).async_add_executor_job(
+            statistic_during_period,
+            self.hass,
+            dt_util.as_utc(start),
+            dt_util.as_utc(end),
+            statistic_id,
+            {"change"},
+            {"energy": "kWh"},
+        )
+        if "change" not in result:
+            return None
+        return float(result["change"] or 0.0)
+
+    async def _async_refresh_bilanz(self, now: datetime) -> None:
+        """Holt die Mengen je Zeitraum aus der Statistik und rechnet die Ersparnis."""
+        sources = self.sources()
+        starts = b.period_starts(now)
+        basis: dict[tuple[str, str], float | None] = {}
+        totals: dict[str, float | None] = {}
+        for quelle in QUELLEN:
+            if not (sid := sources.get(quelle)):
+                continue
+            totals[quelle] = self._total(quelle, sid)
+            for period, start in starts.items():
+                basis[(quelle, period)] = await self._change(sid, start, now)
+        self._basis, self._basis_total, self._starts = basis, totals, starts
+        self._bilanz_at = now
+        self._ersparnis = await self._async_ersparnis(now, starts, sources)
+
+    async def _async_ersparnis(
+        self, now: datetime, starts: dict[str, datetime], sources: dict[str, str]
+    ) -> b.Ersparnis | None:
+        preise = self.preise
+        erzeugung = sources.get(b.ERZEUGUNG)
+        if not preise or not erzeugung:
+            return None
+        einspeisung = [s for s in (sources.get(b.EINSPEISUNG), sources.get(EINSPEISUNG_WR)) if s]
+        conf = self.conf
+
+        async def window(start: datetime | None) -> tuple[float, list[dict[str, float | str]]]:
+            return await b.ersparnis_im_zeitraum(
+                preise, start, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+            )
+
+        heute, _ = await window(starts[b.HEUTE])
+        jahr, _ = await window(starts[b.JAHR])
+        gesamt, details = await window(None)
+        letzte, _ = await window(now - timedelta(days=365))
+        return b.Ersparnis(
+            heute=heute,
+            jahr=jahr,
+            gesamt=round(gesamt + float(conf.get(OPT_STARTWERT) or 0), 2),
+            letzte_365=letzte,
+            kosten=float(conf.get(OPT_KOSTEN) or 0),
+            details=details,
+        )
+
+    def _bilanz(self) -> dict[str, float | None]:
+        """Mengen und Kennzahlen je Zeitraum: Statistik + Zuwachs seit der letzten Abfrage."""
+        sources = self.sources()
+        mengen: dict[str, dict[str, float | None]] = {}
+        for quelle in QUELLEN:
+            sid = sources.get(quelle)
+            current = self._total(quelle, sid) if sid else None
+            at_query = self._basis_total.get(quelle)
+            live = (
+                max(0.0, current - at_query)
+                if current is not None and at_query is not None
+                else 0.0
+            )
+            mengen[quelle] = {}
+            for period in b.PERIODS:
+                base = self._basis.get((quelle, period))
+                mengen[quelle][period] = None if base is None else base + live
+        out: dict[str, float | None] = {}
+        for period in b.PERIODS:
+            start = self._starts[period]
+            values = {q: mengen[q][period] for q in QUELLEN}
+            values.update(
+                b.kennzahlen(values[b.ERZEUGUNG], values[b.NETZBEZUG], values[b.EINSPEISUNG])
+            )
+            for menge, value in values.items():
+                key = f"{menge}_{period}"
+                if menge in (b.QUOTE, b.AUTARKIE):
+                    out[key] = value
+                else:
+                    rounded = None if value is None else round(value, 2)
+                    out[key] = self._monoton(key, start, rounded)
+        return out
+
     async def _async_update_data(self) -> Daten:
+        modbus_ok: bool | None = None
+        if self.unit is not None:
+            modbus_ok = await self._async_read_modbus()
         layout = self.layout()
         paneele = [
             Paneel(p["label"], p["string"], self._power(p["entities"].get("power")))
             for p in layout["panels"]
         ]
-        status_id = self.entities.get(ENT_INV_STATUS)
-        status_state = self.hass.states.get(status_id) if status_id else None
+        if self.unit is not None:
+            code = self._werte.get("status")
+            raw = None if code is None else str(int(code))
+        else:
+            status_id = self.entities.get(ENT_INV_STATUS)
+            status_state = self.hass.states.get(status_id) if status_id else None
+            raw = status_state.state if status_state else None
+
+        now = dt_util.now()
+        if (
+            self._bilanz_at is None
+            or now - self._bilanz_at >= BILANZ_INTERVAL
+            or b.period_starts(now) != self._starts
+        ):
+            await self._async_refresh_bilanz(now)
         return Daten(
             layout=layout,
             lage=lage(paneele),
-            status=inverter_status(status_state.state if status_state else None),
+            status=inverter_status(raw),
+            werte=dict(self._werte),
+            modbus_ok=modbus_ok,
+            bilanz=self._bilanz(),
+            starts=dict(self._starts),
+            ersparnis=self._ersparnis,
         )
+
+    def request_bilanz(self) -> None:
+        """Nächste Runde rechnet die Bilanz neu (etwa nach dem Umzug der Statistik)."""
+        self._bilanz_at = None
 
 
 def _valid_grid(grid: Any) -> dict[str, list[int]]:

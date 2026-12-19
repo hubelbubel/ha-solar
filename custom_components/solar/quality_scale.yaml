@@ -24,27 +24,21 @@ rules:
   runtime-data: done
   test-before-configure:
     status: done
-    comment: Prüft, ob ein Sensor oder tigo_rs485 da ist.
+    comment: Liest per Modbus den Status des Wechselrichters; ohne Modbus prüft es, ob ein Sensor oder tigo_rs485 da ist.
   test-before-setup:
     status: exempt
-    comment: Keine Verbindung, die beim Start scheitern könnte.
+    comment: Ein Lesefehler macht nur die Entitäten des Wechselrichters unverfügbar; Optimierer und Bilanz laufen weiter.
   unique-config-entry: done
   # Silber
   action-exceptions:
     status: exempt
     comment: Keine eigenen Aktionen.
   config-entry-unloading: done
-  docs-configuration-parameters:
-    status: exempt
-    comment: Kein Optionsfluss, alles über Neu-Konfigurieren (Felder in der README).
+  docs-configuration-parameters: done
   docs-installation-parameters: done
-  entity-unavailable:
-    status: exempt
-    comment: Die Entitäten bewerten Quellsensoren; fehlen sie, zählen sie als ausgefallen bzw. unbekannt.
+  entity-unavailable: done
   integration-owner: done
-  log-when-unavailable:
-    status: exempt
-    comment: Keine eigene Verbindung; fehlende Quellsensoren zeigen „–“.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt

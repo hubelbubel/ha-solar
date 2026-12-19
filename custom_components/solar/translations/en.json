@@ -2,8 +2,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up PV system",
-        "description": "Everything is optional; the panel leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. If Energy Hub is set up, its selection is already filled in.",
+        "title": "Inverter",
+        "description": "Solar reads the ZCS Azzurro HYD itself via Modbus TCP. The Modbus YAML is no longer needed; a repair moves history and statistics to the new entities.",
+        "data": {
+          "host": "Inverter address",
+          "port": "Port",
+          "unit_id": "Modbus unit id"
+        },
+        "data_description": {
+          "host": "IP address or host name for Modbus TCP. Empty: Solar reads existing sensors.",
+          "port": "Usually 502.",
+          "unit_id": "Usually 1."
+        }
+      },
+      "quellen": {
+        "title": "Sources",
+        "description": "Everything is optional; Solar leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. Without Modbus the inverter sensors are listed here too; if Energy Hub is set up, its selection is already filled in.",
         "data": {
           "ent_pv_power": "PV power",
           "ent_inv_status": "Inverter status",
@@ -23,7 +37,9 @@
           "ent_export_energy_today": "Grid export today",
           "ent_export_energy_total": "Grid export total",
           "tigo_string_mppt1": "Tigo string on MPPT 1",
-          "tigo_string_mppt2": "Tigo string on MPPT 2"
+          "tigo_string_mppt2": "Tigo string on MPPT 2",
+          "ent_grid_import_total": "Grid meter: import total",
+          "ent_grid_export_total": "Grid meter: export total"
         },
         "data_description": {
           "ent_pv_power": "Total power in W or kW. Empty: sum of the MPPTs.",
@@ -31,11 +47,28 @@
           "ent_mppt1_power": "Empty: voltage times current.",
           "ent_mppt2_power": "Empty: voltage times current.",
           "ent_pv_energy_today": "Inverter counter in kWh.",
-          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1."
+          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1.",
+          "ent_grid_import_total": "Meter reading in kWh at the grid connection, e.g. MT6910 Total_in. For import and self-sufficiency.",
+          "ent_grid_export_total": "Meter reading in kWh, e.g. MT6910 Total_out. For export, self-consumption and savings."
         }
       },
       "reconfigure": {
-        "title": "Change sensors",
+        "title": "Inverter",
+        "description": "Solar reads the ZCS Azzurro HYD itself via Modbus TCP. The Modbus YAML is no longer needed; a repair moves history and statistics to the new entities.",
+        "data": {
+          "host": "Inverter address",
+          "port": "Port",
+          "unit_id": "Modbus unit id"
+        },
+        "data_description": {
+          "host": "IP address or host name for Modbus TCP. Empty: Solar reads existing sensors.",
+          "port": "Usually 502.",
+          "unit_id": "Usually 1."
+        }
+      },
+      "reconfigure_quellen": {
+        "title": "Sources",
+        "description": "Everything is optional; Solar leaves out what is missing. Tigo optimizers are found automatically when tigo_rs485 is set up. Without Modbus the inverter sensors are listed here too; if Energy Hub is set up, its selection is already filled in.",
         "data": {
           "ent_pv_power": "PV power",
           "ent_inv_status": "Inverter status",
@@ -55,7 +88,9 @@
           "ent_export_energy_today": "Grid export today",
           "ent_export_energy_total": "Grid export total",
           "tigo_string_mppt1": "Tigo string on MPPT 1",
-          "tigo_string_mppt2": "Tigo string on MPPT 2"
+          "tigo_string_mppt2": "Tigo string on MPPT 2",
+          "ent_grid_import_total": "Grid meter: import total",
+          "ent_grid_export_total": "Grid meter: export total"
         },
         "data_description": {
           "ent_pv_power": "Total power in W or kW. Empty: sum of the MPPTs.",
@@ -63,22 +98,51 @@
           "ent_mppt1_power": "Empty: voltage times current.",
           "ent_mppt2_power": "Empty: voltage times current.",
           "ent_pv_energy_today": "Inverter counter in kWh.",
-          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1."
+          "tigo_string_mppt1": "String name as in tigo_rs485, e.g. A. Empty: a single string belongs to MPPT 1.",
+          "ent_grid_import_total": "Meter reading in kWh at the grid connection, e.g. MT6910 Total_in. For import and self-sufficiency.",
+          "ent_grid_export_total": "Meter reading in kWh, e.g. MT6910 Total_out. For export, self-consumption and savings."
         }
       }
     },
     "error": {
-      "nothing_selected": "Select at least one inverter sensor or set up tigo_rs485 first."
+      "nothing_selected": "Enter the inverter address, select a sensor or set up tigo_rs485 first.",
+      "cannot_connect": "The inverter does not answer. Check address, port and unit id.",
+      "in_use": "Another integration already uses this address with different settings."
     },
     "abort": {
       "already_configured": "Solar is already configured.",
       "single_instance_allowed": "Solar is already configured.",
-      "reconfigure_successful": "The selection was changed."
+      "reconfigure_successful": "The settings were changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Savings",
+        "description": "Savings = self-consumption × purchase price + export × feed-in tariff, per period with the price valid then.",
+        "data": {
+          "anschaffungskosten": "Purchase cost",
+          "ersparnis_startwert": "Savings before recording",
+          "preise": "Electricity prices"
+        },
+        "data_description": {
+          "anschaffungskosten": "For “Payback”. 0: not set.",
+          "ersparnis_startwert": "Savings before Home Assistant recorded the generation.",
+          "preise": "One line per price change: date, purchase price and feed-in tariff in cents per kWh, e.g. “01.05.2023 32.5 8.2”. The first line starts the calculation, which runs back over the statistics."
+        }
+      }
+    },
+    "error": {
+      "preis_zeile": "Line {zeile} cannot be read. Format: DD.MM.YYYY price tariff (cents).",
+      "preis_doppelt": "A date appears twice."
     }
   },
   "device": {
     "anlage": {
       "name": "PV system"
+    },
+    "wechselrichter": {
+      "name": "Inverter"
     }
   },
   "entity": {
@@ -102,11 +166,149 @@
           "selbstladung": "Self charging",
           "anderer": "Other state"
         }
+      },
+      "wr_status": {
+        "name": "Status code"
+      },
+      "wr_netz_frequenz": {
+        "name": "Grid frequency"
+      },
+      "wr_pv1_spannung": {
+        "name": "PV1 voltage"
+      },
+      "wr_pv1_strom": {
+        "name": "PV1 current"
+      },
+      "wr_pv1_leistung": {
+        "name": "PV1 power"
+      },
+      "wr_pv2_spannung": {
+        "name": "PV2 voltage"
+      },
+      "wr_pv2_strom": {
+        "name": "PV2 current"
+      },
+      "wr_pv2_leistung": {
+        "name": "PV2 power"
+      },
+      "wr_pv_leistung": {
+        "name": "PV power"
+      },
+      "wr_erzeugung_heute": {
+        "name": "Generation today"
+      },
+      "wr_erzeugung_gesamt": {
+        "name": "Generation total"
+      },
+      "wr_hausverbrauch_heute": {
+        "name": "House consumption today"
+      },
+      "wr_hausverbrauch_gesamt": {
+        "name": "House consumption total"
+      },
+      "wr_netzbezug_heute": {
+        "name": "Grid import today"
+      },
+      "wr_netzbezug_gesamt": {
+        "name": "Grid import total"
+      },
+      "wr_netzeinspeisung_heute": {
+        "name": "Grid export today"
+      },
+      "wr_netzeinspeisung_gesamt": {
+        "name": "Grid export total"
+      },
+      "erzeugung_heute": {
+        "name": "Generation today"
+      },
+      "erzeugung_monat": {
+        "name": "Generation month"
+      },
+      "erzeugung_jahr": {
+        "name": "Generation year"
+      },
+      "netzbezug_heute": {
+        "name": "Grid import today"
+      },
+      "netzbezug_monat": {
+        "name": "Grid import month"
+      },
+      "netzbezug_jahr": {
+        "name": "Grid import year"
+      },
+      "einspeisung_heute": {
+        "name": "Grid export today"
+      },
+      "einspeisung_monat": {
+        "name": "Grid export month"
+      },
+      "einspeisung_jahr": {
+        "name": "Grid export year"
+      },
+      "eigenverbrauch_heute": {
+        "name": "Self-consumption today"
+      },
+      "eigenverbrauch_monat": {
+        "name": "Self-consumption month"
+      },
+      "eigenverbrauch_jahr": {
+        "name": "Self-consumption year"
+      },
+      "eigenverbrauchsquote_heute": {
+        "name": "Self-consumption rate today"
+      },
+      "eigenverbrauchsquote_monat": {
+        "name": "Self-consumption rate month"
+      },
+      "eigenverbrauchsquote_jahr": {
+        "name": "Self-consumption rate year"
+      },
+      "autarkie_heute": {
+        "name": "Self-sufficiency today"
+      },
+      "autarkie_monat": {
+        "name": "Self-sufficiency month"
+      },
+      "autarkie_jahr": {
+        "name": "Self-sufficiency year"
+      },
+      "ersparnis_heute": {
+        "name": "Savings today"
+      },
+      "ersparnis_jahr": {
+        "name": "Savings year"
+      },
+      "ersparnis_gesamt": {
+        "name": "Savings total"
+      },
+      "amortisation": {
+        "name": "Payback"
       }
     },
     "binary_sensor": {
       "problem": {
         "name": "Problem"
+      }
+    }
+  },
+  "issues": {
+    "azzurro_yaml_aktiv": {
+      "title": "Remove the inverter Modbus YAML",
+      "description": "Solar now reads the inverter itself. {count} sensors still come from the Modbus YAML (`modbus:` → `azzurro_hyd`). Make a backup first. Then remove the `azzurro_hyd` section and restart Home Assistant. Do **not** delete the old entities by hand: Solar then offers to take over their history."
+    },
+    "umzug": {
+      "title": "Move history to Solar",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Move history",
+            "description": "Solar takes over history and statistics of these entities and removes the old entries and helpers:\n\n{liste}\n\nAutomations, templates, dashboards, the energy dashboard and Energy Hub still point to old IDs where the ID changes. Please change them by hand."
+          }
+        },
+        "abort": {
+          "yaml_aktiv": "The Modbus YAML still delivers values. Remove it and restart first.",
+          "not_loaded": "Solar is not loaded."
+        }
       }
     }
   }

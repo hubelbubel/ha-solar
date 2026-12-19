@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.2.0b1 – 19.12.2026
+
+- Neuer Name „Azzurro Solar“.
+- Liest den ZCS Azzurro HYD selbst per Modbus TCP; die Modbus-YAML ist nicht mehr nötig. Zähler sind gegen Lesefehler geschützt.
+- Neu: PV-Leistung (PV1 + PV2), Erzeugung Monat und Jahr, Netzbezug, Einspeisung, Eigenverbrauch, Eigenverbrauchsquote und Autarkie für heute, Monat und Jahr, aus dem Netzzähler.
+- Neu: Ersparnis heute, Jahr und gesamt mit Strompreisen, die sich ändern dürfen, rückwirkend aus der Statistik; Amortisation mit voraussichtlichem Datum.
+- Reparaturhinweis übernimmt Verlauf und Statistik der Modbus-YAML und der Verbrauchszähler-Helfer auf die neuen Entitäten.
+
 ## 0.1.0 – 18.12.2026
 
 - Erste Version: der PV-Bereich aus dem Energy Hub als eigenes Panel „Solar“ im Design „Anthrazit & Gold“.

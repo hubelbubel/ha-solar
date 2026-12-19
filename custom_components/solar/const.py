@@ -6,16 +6,51 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.1.0"
-SCAN_INTERVAL: Final = timedelta(seconds=30)
+VERSION: Final = "0.2.0b1"
+SCAN_INTERVAL: Final = timedelta(seconds=10)
+# Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
+BILANZ_INTERVAL: Final = timedelta(minutes=5)
 
 PANEL_URL: Final = "solar"
-PANEL_TITLE: Final = "Solar"
+PANEL_TITLE: Final = "Azzurro Solar"
 PANEL_ICON: Final = "mdi:solar-power-variant-outline"
 STATIC_URL: Final = "/solar_static"
 
 STORE_VERSION: Final = 1
 STORE_KEY: Final = f"{DOMAIN}.daten"
+
+# Modbus des Wechselrichters (ZCS Azzurro HYD); ohne Adresse liest Solar nur Entitäten
+CONF_HOST: Final = "host"
+CONF_PORT: Final = "port"
+CONF_UNIT_ID: Final = "unit_id"
+DEFAULT_PORT: Final = 502
+DEFAULT_UNIT_ID: Final = 1
+
+# Netzzähler (Gesamtzähler in kWh) für Bezug und Einspeisung in der Bilanz
+ENT_GRID_IMPORT: Final = "ent_grid_import_total"
+ENT_GRID_EXPORT: Final = "ent_grid_export_total"
+GRID_KEYS: Final = (ENT_GRID_IMPORT, ENT_GRID_EXPORT)
+GRID_SUGGESTIONS: Final[dict[str, str]] = {
+    ENT_GRID_IMPORT: "sensor.stromverbrauch_haus_mt6910_total_in",
+    ENT_GRID_EXPORT: "sensor.stromverbrauch_haus_mt6910_total_out",
+}
+
+# Optionen für die Ersparnis
+OPT_KOSTEN: Final = "anschaffungskosten"
+OPT_STARTWERT: Final = "ersparnis_startwert"
+OPT_PREISE: Final = "preise"
+
+ISSUE_YAML: Final = "azzurro_yaml_aktiv"
+ISSUE_UMZUG: Final = "umzug"
+
+# Helfer (Verbrauchszähler) aus der Anlage des Nutzers, die Solar ersetzt:
+# alte Entitäts-ID → Schlüssel der Solar-Entität, die den Verlauf übernimmt (None: entfällt,
+# weil es denselben Wert schon gibt, hier „Erzeugung heute“ vom Wechselrichter).
+LEGACY_HELPERS: Final[dict[str, str | None]] = {
+    "sensor.statistik_solarstrom_monatlich": "erzeugung_monat",
+    "sensor.statistik_solarstrom_jahrlich": "erzeugung_jahr",
+    "sensor.statistik_solarstrom_taglich": None,
+}
 
 TIGO_DOMAIN: Final = "tigo_rs485"
 ENERGY_HUB_DOMAIN: Final = "energy_hub"
@@ -41,6 +76,27 @@ ENT_IMPORT_ENERGY_TODAY: Final = "ent_import_energy_today"
 ENT_IMPORT_ENERGY_TOTAL: Final = "ent_import_energy_total"
 ENT_EXPORT_ENERGY_TODAY: Final = "ent_export_energy_today"
 ENT_EXPORT_ENERGY_TOTAL: Final = "ent_export_energy_total"
+
+ENT_FROM_AZZURRO: Final[dict[str, str]] = {
+    # Feld der Einrichtung → Schlüssel des Registers, wenn Solar selbst per Modbus liest
+    ENT_PV_POWER: "pv_leistung",
+    ENT_INV_STATUS: "status",
+    ENT_MPPT1_POWER: "pv1_leistung",
+    ENT_MPPT1_VOLTAGE: "pv1_spannung",
+    ENT_MPPT1_CURRENT: "pv1_strom",
+    ENT_MPPT2_POWER: "pv2_leistung",
+    ENT_MPPT2_VOLTAGE: "pv2_spannung",
+    ENT_MPPT2_CURRENT: "pv2_strom",
+    ENT_GRID_FREQUENCY: "netz_frequenz",
+    ENT_PV_ENERGY_TODAY: "erzeugung_heute",
+    ENT_PV_ENERGY_TOTAL: "erzeugung_gesamt",
+    ENT_LOAD_ENERGY_TODAY: "hausverbrauch_heute",
+    ENT_LOAD_ENERGY_TOTAL: "hausverbrauch_gesamt",
+    ENT_IMPORT_ENERGY_TODAY: "netzbezug_heute",
+    ENT_IMPORT_ENERGY_TOTAL: "netzbezug_gesamt",
+    ENT_EXPORT_ENERGY_TODAY: "netzeinspeisung_heute",
+    ENT_EXPORT_ENERGY_TOTAL: "netzeinspeisung_gesamt",
+}
 
 TIGO_MPPT1: Final = "tigo_string_mppt1"
 TIGO_MPPT2: Final = "tigo_string_mppt2"

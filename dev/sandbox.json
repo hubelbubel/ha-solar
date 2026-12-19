@@ -76,6 +76,10 @@
   ],
   "flow": [
     {
+      "port": 502,
+      "unit_id": 1
+    },
+    {
       "ent_pv_power": "sensor.pv_power",
       "ent_inv_status": "sensor.azzurro_status",
       "ent_mppt1_power": "sensor.pv_power",

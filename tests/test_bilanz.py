@@ -1,0 +1,103 @@
+"""Rechenkern ohne HA: Register, Zählerschutz, Preise, Kennzahlen, Ersparnis."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pytest
+
+from custom_components.solar.geraet import bilanz as b
+from custom_components.solar.geraet.azzurro import REGISTERS_BY_KEY, decode, plausible
+
+
+def test_dekodieren_mit_faktoren_und_uint32() -> None:
+    raw = {1028: 2, 1156: 5001, 1412: 6124, 1413: 510, 1414: 312, 1417: 5}
+    raw.update({1670: 2, 1671: 11031})
+    werte = decode(raw)
+    assert werte["pv1_leistung"] == 3120
+    assert werte["pv1_spannung"] == 612.4
+    assert werte["pv1_strom"] == 5.1
+    assert werte["netz_frequenz"] == 50.01
+    assert werte["erzeugung_gesamt"] == 14210.3
+    assert werte["pv_leistung"] == 3170
+    assert werte["erzeugung_heute"] is None  # nicht gelesen
+
+
+def test_zaehler_nur_steigend_tageszaehler_nachts_zurueck() -> None:
+    gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
+    heute = REGISTERS_BY_KEY["erzeugung_heute"]
+    leistung = REGISTERS_BY_KEY["pv1_leistung"]
+    assert not plausible(gesamt, 14210.3, 0, 0)
+    assert plausible(gesamt, 14210.3, 14210.4, 12)
+    assert not plausible(heute, 8.4, 0, 12)
+    assert plausible(heute, 8.4, 0, 0)
+    assert plausible(heute, 8.4, 0, 23)
+    assert plausible(leistung, 3000, 0, 12)
+
+
+def test_preise_lesen() -> None:
+    preise = b.parse_preise("01.01.2025 29 7,9\n# Kommentar\n\n1.5.2023 32,5 8.2")
+    assert preise == [
+        b.Preis(date(2023, 5, 1), 0.325, 0.082),
+        b.Preis(date(2025, 1, 1), 0.29, 0.079),
+    ]
+    with pytest.raises(ValueError, match="2"):
+        b.parse_preise("01.05.2023 32 8\n31.02.2024 30 8")
+    with pytest.raises(ValueError):
+        b.parse_preise("01.05.2023 32 8\n01.05.2023 30 8")
+
+
+def test_abschnitte_an_preiswechseln() -> None:
+    preise = b.parse_preise("01.05.2023 32 8\n01.01.2025 29 8")
+    end = datetime(2025, 3, 1, tzinfo=UTC)
+    seg = b.segmente(preise, datetime(2024, 12, 1, tzinfo=UTC), end)
+    assert [(s.date(), e.date(), p.bezug) for s, e, p in seg] == [
+        (date(2024, 12, 1), date(2025, 1, 1), 0.32),
+        (date(2025, 1, 1), date(2025, 3, 1), 0.29),
+    ]
+    assert b.segmente(preise, None, end)[0][0].date() == date(2023, 5, 1)
+
+
+def test_kennzahlen() -> None:
+    k = b.kennzahlen(20.0, 2.0, 5.0)
+    assert k == {"eigenverbrauch": 15.0, "eigenverbrauchsquote": 75.0, "autarkie": 88.2}
+    assert b.kennzahlen(0.0, 3.0, 0.0)["eigenverbrauchsquote"] is None
+    assert b.kennzahlen(None, 3.0, 0.0)["eigenverbrauch"] is None
+
+
+async def test_ersparnis_rueckwirkend_mit_ersatz_fuer_die_einspeisung() -> None:
+    preise = b.parse_preise("01.01.2024 30 8\n01.01.2025 25 7")
+
+    async def change(stat: str, s: datetime, e: datetime) -> float | None:
+        if stat == "erz":
+            return 1000.0
+        if stat == "netz":  # Netzzähler erst ab 2025
+            return 300.0 if s.year == 2025 else None
+        return 400.0
+
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    euro, details = await b.ersparnis_im_zeitraum(
+        preise, None, end, change, erzeugung="erz", einspeisung=["netz", "wr"]
+    )
+    assert details[0]["einspeisung_kwh"] == 400  # Wechselrichter als Ersatz
+    assert details[1]["einspeisung_kwh"] == 300
+    assert euro == pytest.approx(600 * 0.30 + 400 * 0.08 + 700 * 0.25 + 300 * 0.07)
+
+
+def test_amortisation_und_prognose() -> None:
+    e = b.Ersparnis(gesamt=4000, letzte_365=1000, kosten=10000)
+    assert e.amortisation == 40
+    assert e.rest == 6000
+    assert e.voraussichtlich(date(2026, 1, 1)) == date(
+        2031, 12, 31
+    )  # 6 × 365 Tage, 2028 ist Schaltjahr
+    assert b.Ersparnis(gesamt=1, kosten=0).amortisation is None
+
+
+def test_monoton_innerhalb_eines_zeitraums() -> None:
+    m = b.Monoton()
+    t1, t2 = datetime(2026, 12, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)
+    assert m("x", t1, 10.0) == 10.0
+    assert m("x", t1, 9.5) == 10.0
+    assert m("x", t1, 11.0) == 11.0
+    assert m("x", t2, 0.2) == 0.2

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Generator
+from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -75,3 +79,76 @@ async def loaded(hass: HomeAssistant, entry: MockConfigEntry, azzurro: None) -> 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+def u32(value: int) -> list[int]:
+    """uint32 als zwei Register, hohes Wort zuerst."""
+    return [value >> 16, value & 0xFFFF]
+
+
+# Rohwerte wie an der Anlage: Status am Netz, 3120 W an PV1, PV2 leer
+AZZURRO_RAW: dict[int, int | list[int]] = {
+    1028: 2,
+    1156: 5001,
+    1412: [6124, 510, 312, 0, 0, 0],
+    1668: u32(840),
+    1670: u32(142103),
+    1672: u32(620),
+    1674: u32(98765),
+    1676: u32(90),
+    1678: u32(31234),
+    1680: u32(310),
+    1682: u32(54321),
+}
+
+MODBUS_DATA = {
+    "host": "192.168.20.20",
+    "port": 502,
+    "unit_id": 1,
+    "ent_grid_import_total": "sensor.stromverbrauch_haus_mt6910_total_in",
+    "ent_grid_export_total": "sensor.stromverbrauch_haus_mt6910_total_out",
+    "tigo_string_mppt1": "A",
+}
+
+
+@pytest.fixture
+def wr() -> MockModbusUnit:
+    """Der simulierte Wechselrichter."""
+    unit = MockModbusConnection().for_unit(1)
+    for address, value in AZZURRO_RAW.items():
+        unit.holding[address] = value
+    return unit
+
+
+@pytest.fixture(autouse=True)
+def patch_modbus(wr: MockModbusUnit) -> Generator[None]:
+    """Statt einer echten Verbindung bekommen Einrichtung und Integration den Simulator."""
+
+    @asynccontextmanager
+    async def temporary(hass: HomeAssistant, params: Any, unit_id: int) -> AsyncIterator[Any]:
+        yield wr
+
+    with (
+        patch("custom_components.solar.async_get_unit", return_value=wr),
+        patch("custom_components.solar.config_flow.async_get_temporary_unit", temporary),
+    ):
+        yield
+
+
+@pytest.fixture
+def zaehler(hass: HomeAssistant) -> None:
+    """Netzzähler MT6910 (Tasmota) mit Gesamtständen in kWh."""
+    attrs = {
+        "unit_of_measurement": "kWh",
+        "device_class": "energy",
+        "state_class": "total_increasing",
+    }
+    hass.states.async_set("sensor.stromverbrauch_haus_mt6910_total_in", "13232.871", attrs)
+    hass.states.async_set("sensor.stromverbrauch_haus_mt6910_total_out", "6716.598", attrs)
+
+
+@pytest.fixture
+def modbus_entry() -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN, unique_id=DOMAIN, version=1, minor_version=2, data=dict(MODBUS_DATA)
+    )
