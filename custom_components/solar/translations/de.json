@@ -118,6 +118,24 @@
   "options": {
     "step": {
       "init": {
+        "title": "Einstellungen",
+        "menu_options": {
+          "ersparnis": "Strompreise und Ersparnis",
+          "anhaengen": "Ältere Zählerstatistik anhängen"
+        }
+      },
+      "anhaengen": {
+        "title": "Ältere Zählerstatistik anhängen",
+        "description": "Kopiert die Stundenwerte eines früheren Zählers (etwa eines alten Sensors des Wechselrichters) vor den Anfang des gewählten Zählers und schließt die Summen lückenlos an. Danach reicht im Energie-Dashboard der eine Zähler. Übernommen wird nur, was vor der ersten Stunde des Ziels liegt; doppelt ausführen schadet nicht. Schreibt in die Datenbank: vorher ein Backup anlegen. Die alte Statistik bleibt stehen und lässt sich unter Entwicklerwerkzeuge → Statistik löschen.",
+        "data": {
+          "quelle": "Älterer Zähler",
+          "ziel": "Zähler in Solar"
+        },
+        "data_description": {
+          "quelle": "Statistik, deren Stunden übernommen werden."
+        }
+      },
+      "ersparnis": {
         "title": "Ersparnis",
         "description": "Ersparnis = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung, je Zeitraum mit dem Preis, der damals galt.",
         "data": {
@@ -134,7 +152,13 @@
     },
     "error": {
       "preis_zeile": "Zeile {zeile} ist nicht lesbar. Form: TT.MM.JJJJ Bezugspreis Vergütung (Cent).",
-      "preis_doppelt": "Ein Datum steht doppelt."
+      "preis_doppelt": "Ein Datum steht doppelt.",
+      "gleich": "Quelle und Ziel sind gleich.",
+      "nichts_davor": "Die Quelle hat keine Stunden vor dem Anfang des Ziels."
+    },
+    "abort": {
+      "angehaengt": "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
+      "kein_ziel": "Es gibt noch keinen Gesamtzähler in Solar."
     }
   },
   "device": {

@@ -6,8 +6,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import StatisticMeanType
-from homeassistant.components.recorder.statistics import async_import_statistics
+from homeassistant.components.recorder.statistics import (
+    async_import_statistics,
+    statistics_during_period,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -204,3 +208,67 @@ async def test_diagnose_mit_modbus(
     assert result["modbus"]["werte"]["erzeugung_gesamt"] == 14210.3
     assert result["quellen_bilanz"]["erzeugung"] == "sensor.azzurro_erzeugung_gesamt"
     assert result["umzug_offen"] == []
+
+
+async def test_aeltere_statistik_anhaengen(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 18, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    alt = "sensor.zp2es006n8c514_insgesamt_erzeugte_energie"
+    # alter Zähler bis gestern 12 Uhr (in Wh), der neue ab dann
+    async_import_statistics(
+        hass,
+        {**_meta(alt), "unit_of_measurement": "Wh"},
+        [
+            {"start": start + timedelta(hours=i), "state": 9e6 + 1000 * i, "sum": 1000.0 * (i + 1)}
+            for i in range(14)
+        ],
+    )
+    async_import_statistics(
+        hass,
+        _meta("sensor.azzurro_erzeugung_gesamt"),
+        _hourly(start + timedelta(hours=12), 10, 2.0, 14000),
+    )
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+
+    result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "anhaengen"}
+    )
+    assert result["step_id"] == "anhaengen"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"quelle": alt, "ziel": "sensor.azzurro_erzeugung_gesamt"}
+    )
+    assert result["type"] == "abort"
+    assert result["reason"] == "angehaengt"
+    assert result["description_placeholders"]["anzahl"] == "12"
+    await async_wait_recording_done(hass)
+
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        None,
+        {"sensor.azzurro_erzeugung_gesamt"},
+        "hour",
+        None,
+        {"sum"},
+    )
+    sums = [r["sum"] for r in rows["sensor.azzurro_erzeugung_gesamt"]]
+    assert len(sums) == 22
+    # 1 kWh je Stunde vorher (aus Wh umgerechnet), lückenlos an den neuen Zähler
+    assert sums[1] - sums[0] == pytest.approx(1.0)
+    assert sums[11] == pytest.approx(sums[12])  # Stunde des Wechsels zählt nicht
+
+    # zweites Mal: nichts mehr davor
+    result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "anhaengen"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"quelle": alt, "ziel": "sensor.azzurro_erzeugung_gesamt"}
+    )
+    assert result["errors"] == {"base": "nichts_davor"}

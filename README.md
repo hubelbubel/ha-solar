@@ -23,7 +23,7 @@ Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro S
 
 1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
 2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
-3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung.
+3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; ältere Zählerstatistik anhängen.
 
 Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
 
@@ -78,6 +78,21 @@ Home Assistant führt Verlauf und Langzeitstatistik unter der Entitäts-ID. Bene
 | `sensor.statistik_solarstrom_monatlich` | Helfer Verbrauchszähler | `sensor.solar_erzeugung_monat` |
 | `sensor.statistik_solarstrom_jahrlich` | Helfer Verbrauchszähler | `sensor.solar_erzeugung_jahr` |
 | `sensor.statistik_solarstrom_taglich` | Helfer Verbrauchszähler | entfällt (gleich `sensor.azzurro_erzeugung_heute`), Verlauf bleibt in der Datenbank |
+
+### Energie-Dashboard
+
+Das Energie-Dashboard merkt sich Statistik-IDs. Home Assistant stellt sie beim Umbenennen nicht um: nach dem Umzug dort `sensor.azzurro_erzeugung_gesamt` statt `sensor.pv_generation_total` eintragen; dessen Verlauf liegt dann schon darunter.
+
+Gab es davor noch einen anderen Zähler (beim Nutzer `sensor.zp2es006n8c514_insgesamt_erzeugte_energie`), hängt **Optionen → Ältere Zählerstatistik anhängen** dessen Stundenwerte vor den Anfang des neuen Zählers:
+
+| Schritt | Was passiert |
+|---|---|
+| Auswahl | Quelle: jede Statistik in Energie-Einheiten mit Summe; Ziel: ein Gesamtzähler von Solar |
+| Übernahme | nur Stunden vor der ersten Stunde des Ziels; Einheit wird umgerechnet (Wh → kWh) |
+| Anschluss | Summen so verschoben, dass die letzte alte Stunde bei der ersten Summe des Ziels endet; die Stunde des Wechsels zählt nicht |
+| danach | im Energie-Dashboard nur noch das Ziel eintragen; die alte Statistik bleibt und lässt sich unter Entwicklerwerkzeuge → Statistik löschen |
+
+Zweimal ausführen schadet nicht (beim zweiten Mal liegt nichts mehr davor). Schreibt in die Datenbank: vorher ein Backup.
 
 Erkannt werden die YAML-Sensoren an ihrer unique_id, die Helfer an ihrer Entitäts-ID. Die Werte der neuen Monats- und Jahreszähler rechnet Solar aus der Statistik des Gesamtzählers; ein stehengebliebener Helfer wird dabei richtiggestellt.
 
@@ -184,4 +199,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.2.0b1. 43 Python-Tests und 21 Node-Tests.
+Version 0.2.0b1. 45 Python-Tests und 21 Node-Tests.

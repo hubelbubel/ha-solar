@@ -22,12 +22,16 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
 )
@@ -42,6 +46,7 @@ from .const import (
     DEFAULT_UNIT_ID,
     DOMAIN,
     ENERGY_HUB_DOMAIN,
+    ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
     GRID_KEYS,
     GRID_SUGGESTIONS,
@@ -55,6 +60,7 @@ from .const import (
 )
 from .geraet.azzurro import STATUS_ADDRESS
 from .geraet.bilanz import parse_preise
+from .statistik import async_anhaengen, async_kandidaten
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,9 +248,64 @@ class SolarConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class SolarOptionsFlow(OptionsFlowWithReload):
-    """Strompreise und Anschaffungskosten für die Ersparnis."""
+    """Strompreise und Anschaffungskosten; ältere Zählerstatistik anhängen."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["ersparnis", "anhaengen"])
+
+    def _ziele(self) -> list[str]:
+        """Gesamtzähler, an die sich eine ältere Statistik hängen lässt."""
+        registry = er.async_get(self.hass)
+        own = sorted(
+            ent.entity_id
+            for ent in er.async_entries_for_config_entry(registry, self.config_entry.entry_id)
+            if ent.domain == "sensor" and ent.entity_id.endswith("_gesamt")
+            and not ent.entity_id.startswith("sensor.solar_ersparnis")
+        )  # fmt: skip
+        conf = {**self.config_entry.data, **self.config_entry.options}
+        extra = [str(conf[k]) for k in (ENT_PV_ENERGY_TOTAL,) if conf.get(k)]
+        return list(dict.fromkeys([*own, *extra]))
+
+    async def async_step_anhaengen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        ziele = self._ziele()
+        if not ziele:
+            return self.async_abort(reason="kein_ziel")
+        if user_input is not None:
+            quelle, ziel = str(user_input["quelle"]), str(user_input["ziel"])
+            if quelle == ziel:
+                errors["quelle"] = "gleich"
+            else:
+                anzahl = await async_anhaengen(self.hass, quelle, ziel)
+                if anzahl:
+                    return self.async_abort(
+                        reason="angehaengt",
+                        description_placeholders={
+                            "anzahl": str(anzahl),
+                            "quelle": quelle,
+                            "ziel": ziel,
+                        },
+                    )
+                errors["base"] = "nichts_davor"
+        default_ziel = next((z for z in ziele if z.endswith("erzeugung_gesamt")), ziele[0])
+        quellen = await async_kandidaten(self.hass, "")
+        schema = probatio.Schema(
+            {
+                probatio.Required("quelle"): SelectSelector(
+                    SelectSelectorConfig(options=quellen, mode=SelectSelectorMode.DROPDOWN)
+                ),
+                probatio.Required("ziel", default=default_ziel): SelectSelector(
+                    SelectSelectorConfig(options=ziele, mode=SelectSelectorMode.DROPDOWN)
+                ),
+            }
+        )
+        return self.async_show_form(step_id="anhaengen", data_schema=schema, errors=errors)
+
+    async def async_step_ersparnis(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         placeholders = {"zeile": ""}
         if user_input is not None:
@@ -258,6 +319,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             else:
                 return self.async_create_entry(
                     data={
+                        **self.config_entry.options,
                         OPT_KOSTEN: float(user_input.get(OPT_KOSTEN) or 0),
                         OPT_STARTWERT: float(user_input.get(OPT_STARTWERT) or 0),
                         OPT_PREISE: text.strip(),
@@ -280,7 +342,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             }
         )
         return self.async_show_form(
-            step_id="init",
+            step_id="ersparnis",
             data_schema=schema,
             errors=errors,
             description_placeholders=placeholders,

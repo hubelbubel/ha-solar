@@ -7,11 +7,11 @@ mit den Preisen, die zur jeweiligen Zeit galten.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import re
-from typing import Final
+from typing import Any, Final
 
 # Zeiträume der Zähler
 HEUTE: Final = "heute"
@@ -218,3 +218,27 @@ class Monoton:
             return last[1]
         self._last[key] = (start, value)
         return value
+
+
+def anhaengen(
+    alt: Sequence[Mapping[str, Any]], ziel: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Stundenwerte einer älteren Zählerstatistik vor die erste Stunde der neuen setzen.
+
+    Zeilen wie aus der Statistik: ``start`` (Zeitstempel), ``sum``, ``state``. Übernommen
+    wird nur, was vor der ersten Stunde von ``ziel`` liegt; die Summen werden so
+    verschoben, dass die letzte alte Stunde bei der ersten Summe der neuen Reihe endet.
+    Die Stunde des Wechsels zählt dabei nicht (der neue Zähler fängt dort mit 0 an).
+    """
+    if not ziel:
+        return []
+    t0 = ziel[0]["start"]
+    s0 = ziel[0].get("sum") or 0.0
+    davor = [r for r in alt if r["start"] < t0 and r.get("sum") is not None]
+    if not davor:
+        return []
+    offset = s0 - davor[-1]["sum"]
+    return [
+        {"start": r["start"], "sum": round(r["sum"] + offset, 3), "state": r.get("state")}
+        for r in davor
+    ]

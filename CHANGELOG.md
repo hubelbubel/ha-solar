@@ -7,6 +7,7 @@
 - Neu: PV-Leistung (PV1 + PV2), Erzeugung Monat und Jahr, Netzbezug, Einspeisung, Eigenverbrauch, Eigenverbrauchsquote und Autarkie für heute, Monat und Jahr, aus dem Netzzähler.
 - Neu: Ersparnis heute, Jahr und gesamt mit Strompreisen, die sich ändern dürfen, rückwirkend aus der Statistik; Amortisation mit voraussichtlichem Datum.
 - Reparaturhinweis übernimmt Verlauf und Statistik der Modbus-YAML und der Verbrauchszähler-Helfer auf die neuen Entitäten.
+- Optionen: die Statistik eines älteren Zählers vor den neuen hängen, damit im Energie-Dashboard ein Zähler reicht.
 
 ## 0.1.0 – 18.12.2026
 

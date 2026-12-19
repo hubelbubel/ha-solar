@@ -101,3 +101,16 @@ def test_monoton_innerhalb_eines_zeitraums() -> None:
     assert m("x", t1, 9.5) == 10.0
     assert m("x", t1, 11.0) == 11.0
     assert m("x", t2, 0.2) == 0.2
+
+
+def test_aeltere_statistik_anhaengen() -> None:
+    alt = [{"start": h * 3600.0, "sum": h + 1.0, "state": 100 + h} for h in range(6)]
+    ziel = [{"start": h * 3600.0, "sum": 0.5 + h - 6, "state": 10.0} for h in range(4, 9)]
+    neu = b.anhaengen(alt, ziel)
+    # nur die Stunden vor dem Anfang des Ziels (4 Uhr), letzte endet bei dessen erster Summe
+    assert [r["start"] for r in neu] == [0.0, 3600.0, 7200.0, 10800.0]
+    assert neu[-1]["sum"] == ziel[0]["sum"]
+    assert neu[1]["sum"] - neu[0]["sum"] == 1.0
+    assert neu[0]["state"] == 100
+    assert b.anhaengen(alt, []) == []
+    assert b.anhaengen([], ziel) == []

@@ -118,6 +118,24 @@
   "options": {
     "step": {
       "init": {
+        "title": "Settings",
+        "menu_options": {
+          "ersparnis": "Prices and savings",
+          "anhaengen": "Append older meter statistics"
+        }
+      },
+      "anhaengen": {
+        "title": "Append older meter statistics",
+        "description": "Copies the hourly values of an earlier meter in front of the chosen meter and joins the sums without a gap. Afterwards the energy dashboard needs only that one meter. Only hours before the target's first hour are copied; running it twice does no harm. Writes to the database: make a backup first. The old statistics stay and can be deleted under Developer tools → Statistics.",
+        "data": {
+          "quelle": "Older meter",
+          "ziel": "Meter in Solar"
+        },
+        "data_description": {
+          "quelle": "Statistics whose hours are copied."
+        }
+      },
+      "ersparnis": {
         "title": "Savings",
         "description": "Savings = self-consumption × purchase price + export × feed-in tariff, per period with the price valid then.",
         "data": {
@@ -134,7 +152,13 @@
     },
     "error": {
       "preis_zeile": "Line {zeile} cannot be read. Format: DD.MM.YYYY price tariff (cents).",
-      "preis_doppelt": "A date appears twice."
+      "preis_doppelt": "A date appears twice.",
+      "gleich": "Source and target are the same.",
+      "nichts_davor": "The source has no hours before the start of the target."
+    },
+    "abort": {
+      "angehaengt": "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
+      "kein_ziel": "Solar has no total meter yet."
     }
   },
   "device": {

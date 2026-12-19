@@ -160,6 +160,10 @@ async def test_neu_konfigurieren_ohne_modbus(hass: HomeAssistant, loaded: MockCo
 
 async def test_optionen_preise(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     result = await hass.config_entries.options.async_init(loaded.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "ersparnis"}
+    )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"anschaffungskosten": 14000, "preise": "01.05.2023 32,5\n"}
     )

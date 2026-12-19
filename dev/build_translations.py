@@ -90,6 +90,13 @@ MODBUS_FIELDS: dict[str, tuple[T, T]] = {
     "port": (("Port", "Port"), ("Meist 502.", "Usually 502.")),
     "unit_id": (("Modbus-Adresse (Slave)", "Modbus unit id"), ("Meist 1.", "Usually 1.")),
 }
+ANHAENGEN_FIELDS: dict[str, tuple[T, T]] = {
+    "quelle": (
+        ("Älterer Zähler", "Older meter"),
+        ("Statistik, deren Stunden übernommen werden.", "Statistics whose hours are copied."),
+    ),
+    "ziel": (("Zähler in Solar", "Meter in Solar"), ("", "")),
+}
 OPTION_FIELDS: dict[str, tuple[T, T]] = {
     "anschaffungskosten": (
         ("Anschaffungskosten", "Purchase cost"),
@@ -163,13 +170,28 @@ CONFIG: dict[str, Any] = {
 OPTIONS: dict[str, Any] = {
     "step": {
         "init": {
+            "title": ("Einstellungen", "Settings"),
+            "menu_options": {
+                "ersparnis": ("Strompreise und Ersparnis", "Prices and savings"),
+                "anhaengen": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
+            },
+        },
+        "anhaengen": {
+            "title": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
+            "description": (
+                "Kopiert die Stundenwerte eines früheren Zählers (etwa eines alten Sensors des Wechselrichters) vor den Anfang des gewählten Zählers und schließt die Summen lückenlos an. Danach reicht im Energie-Dashboard der eine Zähler. Übernommen wird nur, was vor der ersten Stunde des Ziels liegt; doppelt ausführen schadet nicht. Schreibt in die Datenbank: vorher ein Backup anlegen. Die alte Statistik bleibt stehen und lässt sich unter Entwicklerwerkzeuge → Statistik löschen.",
+                "Copies the hourly values of an earlier meter in front of the chosen meter and joins the sums without a gap. Afterwards the energy dashboard needs only that one meter. Only hours before the target's first hour are copied; running it twice does no harm. Writes to the database: make a backup first. The old statistics stay and can be deleted under Developer tools → Statistics.",
+            ),
+            "fields": "anhaengen",
+        },
+        "ersparnis": {
             "title": ("Ersparnis", "Savings"),
             "description": (
                 "Ersparnis = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung, je Zeitraum mit dem Preis, der damals galt.",
                 "Savings = self-consumption × purchase price + export × feed-in tariff, per period with the price valid then.",
             ),
             "fields": "options",
-        }
+        },
     },
     "error": {
         "preis_zeile": (
@@ -177,6 +199,21 @@ OPTIONS: dict[str, Any] = {
             "Line {zeile} cannot be read. Format: DD.MM.YYYY price tariff (cents).",
         ),
         "preis_doppelt": ("Ein Datum steht doppelt.", "A date appears twice."),
+        "gleich": ("Quelle und Ziel sind gleich.", "Source and target are the same."),
+        "nichts_davor": (
+            "Die Quelle hat keine Stunden vor dem Anfang des Ziels.",
+            "The source has no hours before the start of the target.",
+        ),
+    },
+    "abort": {
+        "angehaengt": (
+            "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
+            "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
+        ),
+        "kein_ziel": (
+            "Es gibt noch keinen Gesamtzähler in Solar.",
+            "Solar has no total meter yet.",
+        ),
     },
 }
 DEVICE: dict[str, T] = {
@@ -295,6 +332,7 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
         "modbus": MODBUS_FIELDS,
         "sources": FIELDS,
         "options": OPTION_FIELDS,
+        "anhaengen": ANHAENGEN_FIELDS,
     }[kind]
     data = {k: v[0][lang] for k, v in source.items()}
     desc = {k: v[1][lang] for k, v in source.items() if v[1][lang]}
@@ -304,6 +342,8 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
 def _steps(section: dict[str, Any], lang: int) -> dict[str, Any]:
     out = pick({k: v for k, v in section.items()}, lang)
     for step_id, step in section["step"].items():
+        if "fields" not in step:
+            continue
         kind = step["fields"]
         del out["step"][step_id]["fields"]
         out["step"][step_id]["data"], out["step"][step_id]["data_description"] = _fields(kind, lang)
