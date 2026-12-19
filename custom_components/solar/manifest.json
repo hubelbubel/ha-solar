@@ -20,7 +20,7 @@
   "issue_tracker": "https://github.com/hubelbubel/ha-solar/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.0b1",
+  "version": "0.2.0",
   "loggers": [
     "modbus_connection",
     "tmodbus"

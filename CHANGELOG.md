@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.2.0b1 – 19.12.2026
+## 0.2.0 – 19.12.2026
 
 - Neuer Name „Azzurro Solar“.
 - Liest den ZCS Azzurro HYD selbst per Modbus TCP; die Modbus-YAML ist nicht mehr nötig. Zähler sind gegen Lesefehler geschützt.
