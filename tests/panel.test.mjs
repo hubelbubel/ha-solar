@@ -338,3 +338,24 @@ test("Ertrag: Kurve ab Startwert und Summen je Jahr", () => {
   assert.equal(m.monatIndex("2026-01") - m.monatIndex("2025-11"), 2);
   assert.equal(m.tabFromQuery("?tab=ertrag"), "money");
 });
+
+test("Ertrag: Summen, je kWp und Vorjahresmonate", () => {
+  const monate = [
+    { monat: "2025-06", euro: 100, erzeugung_kwh: 1200, eigenverbrauch_kwh: 600, einspeisung_kwh: 600, bezug_kwh: 100, ohne_pv_euro: 210, mit_pv_euro: -18, akku_euro: 12, wallbox_kwh: 200, wallbox_solar_kwh: 150, wallbox_solar_euro: 45 },
+    { monat: "2026-05", euro: 90, erzeugung_kwh: 1000, eigenverbrauch_kwh: 500, einspeisung_kwh: 500, bezug_kwh: null, ohne_pv_euro: null, mit_pv_euro: null, akku_euro: 10, wallbox_kwh: 100, wallbox_solar_kwh: 50, wallbox_solar_euro: 15 },
+    { monat: "2026-06", euro: 110, erzeugung_kwh: 1320, eigenverbrauch_kwh: 700, einspeisung_kwh: 620, bezug_kwh: 90 },
+  ];
+  const z = m.ertragSumme(monate);
+  assert.equal(z.akku_euro, 22);
+  assert.equal(z.ohne_pv_euro, 210);
+  assert.equal(z.voll.ohne_pv_euro, false);
+  assert.equal(z.wallbox_solar_kwh, 200);
+  const [j25, j26] = m.ertragJahre(monate, 10);
+  assert.equal(j25.jeKwp, 120);
+  assert.equal(j26.jeKwp, 232);
+  assert.equal(j26.autarkie, null);
+  const reihe = m.vorjahrMonate(monate, 2);
+  assert.deepEqual(reihe, [{ monat: "2026-05", kwh: 1000, vorjahr: null }, { monat: "2026-06", kwh: 1320, vorjahr: 1200 }]);
+  assert.equal(m.prozentDiff(1320, 1200), 10);
+  assert.equal(m.prozentDiff(5, null), null);
+});

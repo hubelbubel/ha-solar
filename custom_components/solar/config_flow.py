@@ -55,11 +55,14 @@ from .const import (
     INVERTER_FIELDS,
     MAX_PRO_STUNDE,
     OPT_KOSTEN,
+    OPT_KWP,
     OPT_PREISE,
     OPT_STARTWERT,
     SETTING_KEYS,
     SUGGESTIONS,
     TIGO_DOMAIN,
+    ZUSATZ_KEYS,
+    ZUSATZ_VORSCHLAG,
 )
 from .geraet.azzurro import STATUS_ADDRESS
 from .geraet.bilanz import Ausreisser, parse_preise
@@ -93,6 +96,20 @@ def suggestions(hass: HomeAssistant) -> dict[str, str]:
         **{key: eid for key, eid in SUGGESTIONS.items() if hass.states.get(eid) is not None},
         **grid,
     }
+
+
+def _vorschlag(hass: HomeAssistant, worte: tuple[tuple[str, ...], ...]) -> str | None:
+    """Erster Energiezähler, dessen ID alle Wörter einer Gruppe enthält."""
+    ids = sorted(
+        st.entity_id
+        for st in hass.states.async_all("sensor")
+        if st.attributes.get("unit_of_measurement") in ("kWh", "Wh", "MWh")
+    )
+    for gruppe in worte:
+        for entity_id in ids:
+            if all(w in entity_id for w in gruppe):
+                return entity_id
+    return None
 
 
 def _kwh(value: float) -> str:
@@ -270,7 +287,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["ersparnis", "anhaengen", "reparieren"]
+            step_id="init", menu_options=["ersparnis", "anlage", "anhaengen", "reparieren"]
         )
 
     def _ziele(self) -> list[str]:
@@ -387,6 +404,27 @@ class SolarOptionsFlow(OptionsFlowWithReload):
                 "beispiele": beispiele,
             },
         )
+
+    async def async_step_anlage(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            daten = {**self.config_entry.options, OPT_KWP: float(user_input.get(OPT_KWP) or 0)}
+            for key in ZUSATZ_KEYS:
+                daten[key] = user_input.get(key) or ""
+            return self.async_create_entry(data=daten)
+        current = self.config_entry.options
+        energie = EntitySelector(EntitySelectorConfig(domain="sensor", device_class="energy"))
+        fields: dict[Any, Any] = {
+            probatio.Optional(OPT_KWP, default=current.get(OPT_KWP, 0)): NumberSelector(
+                NumberSelectorConfig(
+                    min=0, max=1000, step=0.01, unit_of_measurement="kWp",
+                    mode=NumberSelectorMode.BOX,
+                )
+            ),
+        }  # fmt: skip
+        for key, worte in ZUSATZ_VORSCHLAG.items():
+            vorschlag = current.get(key) if key in current else _vorschlag(self.hass, worte)
+            fields[_optional(key, vorschlag)] = energie
+        return self.async_show_form(step_id="anlage", data_schema=probatio.Schema(fields))
 
     async def async_step_ersparnis(
         self, user_input: dict[str, Any] | None = None

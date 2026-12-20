@@ -306,6 +306,37 @@ def monate(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     return out
 
 
+@dataclass(frozen=True)
+class Zusatz:
+    """Weitere Zähler für den Reiter Ertrag (Statistik-IDs, jeweils optional)."""
+
+    bezug: str | None = None
+    akku_laden: str | None = None
+    akku_entladen: str | None = None
+    wallbox: str | None = None
+
+
+class _Summen:
+    """Summen je Schlüssel; fehlt ein Abschnitt, ist die Summe unbekannt (None)."""
+
+    def __init__(self) -> None:
+        self._werte: dict[str, float] = {}
+        self._fehlt: set[str] = set()
+
+    def add(self, key: str, value: float | None) -> None:
+        if value is None:
+            self._fehlt.add(key)
+        else:
+            self._werte[key] = self._werte.get(key, 0.0) + value
+
+    def get(self, key: str) -> float | None:
+        return None if key in self._fehlt else self._werte.get(key)
+
+
+def _r(value: float | None, digits: int = 1) -> float | None:
+    return None if value is None else round(value, digits)
+
+
 async def ersparnis_je_monat(
     preise: list[Preis],
     end: datetime,
@@ -313,30 +344,114 @@ async def ersparnis_je_monat(
     *,
     erzeugung: str,
     einspeisung: list[str],
-    bezug: str | None = None,
+    zusatz: Zusatz | None = None,
 ) -> list[dict[str, Any]]:
-    """Ersparnis und Mengen je Monat seit dem ersten Preis; Monate ohne Statistik fehlen."""
+    """Ersparnis und Mengen je Monat seit dem ersten Preis; Monate ohne Statistik fehlen.
+
+    Je Preisabschnitt: Ersparnis = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung.
+    Mit Netzbezug dazu, was der Strom ohne PV gekostet hätte (Hausverbrauch × Bezugspreis)
+    und was er mit PV kostet (Bezug × Bezugspreis − Einspeisung × Vergütung). Hausverbrauch
+    = Eigenverbrauch + Bezug, mit Akku − Laden + Entladen. Der Akku bringt Entladen ×
+    Bezugspreis − Laden × Vergütung (geladen wird nur aus PV).
+    """
+    z = zusatz or Zusatz()
     if not preise:
         return []
     erster = preise[0].ab
     start = datetime(erster.year, erster.month, erster.day, tzinfo=end.tzinfo)
     out: list[dict[str, Any]] = []
     for s, e in monate(start, end):
-        euro, details = await ersparnis_im_zeitraum(
-            preise, s, e, change, erzeugung=erzeugung, einspeisung=einspeisung
-        )
-        if not details:
+        summen = _Summen()
+        add = summen.add
+        gefunden = False
+        for ss, ee, preis in segmente(preise, s, e):
+            erz = await change(erzeugung, ss, ee)
+            if erz is None:
+                continue
+            gefunden = True
+            exp: float | None = None
+            for stat in einspeisung:
+                exp = await change(stat, ss, ee)
+                if exp is not None:
+                    break
+            exp = min(max(exp or 0.0, 0.0), max(erz, 0.0))
+            eigen = max(0.0, erz - exp)
+            add("euro", eigen * preis.bezug + exp * preis.verguetung)
+            add("erzeugung_kwh", erz)
+            add("einspeisung_kwh", exp)
+            add("eigenverbrauch_kwh", eigen)
+            laden = entladen = None
+            if z.akku_laden and z.akku_entladen:
+                laden = await change(z.akku_laden, ss, ee)
+                entladen = await change(z.akku_entladen, ss, ee)
+                laden = None if laden is None else max(laden, 0.0)
+                entladen = None if entladen is None else max(entladen, 0.0)
+                add("akku_laden_kwh", laden)
+                add("akku_entladen_kwh", entladen)
+                if laden is not None and entladen is not None:
+                    add("akku_euro", entladen * preis.bezug - laden * preis.verguetung)
+            bez = await change(z.bezug, ss, ee) if z.bezug else None
+            if z.bezug:
+                bez = None if bez is None else max(bez, 0.0)
+                add("bezug_kwh", bez)
+                if bez is not None:
+                    haus = eigen + bez + ((entladen or 0.0) - (laden or 0.0))
+                    add("verbrauch_kwh", max(haus, 0.0))
+                    add("ohne_pv_euro", max(haus, 0.0) * preis.bezug)
+                    add("mit_pv_euro", bez * preis.bezug - exp * preis.verguetung)
+            if z.wallbox:
+                wb = await change(z.wallbox, ss, ee)
+                add("wallbox_kwh", None if wb is None else max(wb, 0.0))
+        if not gefunden:
             continue
-        zeile: dict[str, Any] = {
-            "monat": f"{s.year:04d}-{s.month:02d}",
-            "euro": euro,
-            "erzeugung_kwh": round(sum(float(d["erzeugung_kwh"]) for d in details), 1),
-            "einspeisung_kwh": round(sum(float(d["einspeisung_kwh"]) for d in details), 1),
-            "eigenverbrauch_kwh": round(sum(float(d["eigenverbrauch_kwh"]) for d in details), 1),
-            "bezug_kwh": None,
-        }
-        if bezug:
-            wert = await change(bezug, s, e)
-            zeile["bezug_kwh"] = None if wert is None else round(max(wert, 0.0), 1)
+        zeile: dict[str, Any] = {"monat": f"{s.year:04d}-{s.month:02d}"}
+        for key in (
+            "euro", "erzeugung_kwh", "einspeisung_kwh", "eigenverbrauch_kwh", "bezug_kwh",
+            "verbrauch_kwh", "ohne_pv_euro", "mit_pv_euro", "akku_laden_kwh",
+            "akku_entladen_kwh", "akku_euro", "wallbox_kwh",
+        ):  # fmt: skip
+            zeile[key] = _r(summen.get(key), 2 if key.endswith("euro") else 1)
         out.append(zeile)
     return out
+
+
+def preis_am(preise: list[Preis], tag: date) -> Preis | None:
+    """Preis, der an einem Tag galt."""
+    gueltig = None
+    for preis in preise:
+        if preis.ab <= tag:
+            gueltig = preis
+    return gueltig
+
+
+def wallbox_solar(
+    stunden: Mapping[float, Mapping[str, float | None]],
+    preise: list[Preis],
+    tz: Any,
+) -> dict[str, tuple[float, float]]:
+    """Solaranteil der Wallbox je Monat: (kWh, €), Stunde für Stunde geschätzt.
+
+    Je Stunde gilt für die Ladung der Anteil des Hausverbrauchs, der aus der Anlage kam:
+    1 − Bezug ÷ Hausverbrauch, Hausverbrauch = Erzeugung − Einspeisung + Bezug − Akku laden
+    + Akku entladen. Wert = Solaranteil × Bezugspreis (so viel hätte die Ladung aus dem
+    Netz gekostet). ``stunden``: Zeitstempel → Änderungen mit den Schlüsseln erzeugung,
+    einspeisung, bezug, laden, entladen, wallbox.
+    """
+    out: dict[str, list[float]] = {}
+    for start, w in sorted(stunden.items()):
+        wb = w.get("wallbox")
+        erz, exp, bez = w.get("erzeugung"), w.get("einspeisung"), w.get("bezug")
+        if not wb or wb <= 0 or erz is None or bez is None:
+            continue
+        haus = (erz - (exp or 0.0)) + bez - (w.get("laden") or 0.0) + (w.get("entladen") or 0.0)
+        if haus <= 0:
+            continue
+        anteil = min(1.0, max(0.0, 1.0 - bez / haus))
+        solar = min(wb, haus) * anteil
+        tag = datetime.fromtimestamp(start, tz)
+        preis = preis_am(preise, tag.date())
+        monat = f"{tag.year:04d}-{tag.month:02d}"
+        acc = out.setdefault(monat, [0.0, 0.0])
+        acc[0] += solar
+        acc[1] += solar * (preis.bezug if preis else 0.0)
+    return {k: (round(v[0], 1), round(v[1], 2)) for k, v in out.items()}

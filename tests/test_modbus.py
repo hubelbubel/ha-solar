@@ -174,11 +174,24 @@ async def test_bilanz_und_ersparnis_aus_der_statistik(
         _meta("sensor.stromverbrauch_haus_mt6910_total_in"),
         _hourly(start, hours, 0.25, 13000),
     )
+    for sid, per_hour in (
+        ("sensor.wallbox_total", 1.0),
+        ("sensor.akku_laden", 0.2),
+        ("sensor.akku_entladen", 0.1),
+    ):
+        async_import_statistics(hass, _meta(sid), _hourly(start, hours, per_hour, 100))
     await async_wait_recording_done(hass)
     modbus_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         modbus_entry,
-        options={"preise": "01.11.2026 30 8", "anschaffungskosten": 10000},
+        options={
+            "preise": "01.11.2026 30 8",
+            "anschaffungskosten": 10000,
+            "anlagenleistung_kwp": 9.6,
+            "ent_wallbox_energie": "sensor.wallbox_total",
+            "ent_akku_laden": "sensor.akku_laden",
+            "ent_akku_entladen": "sensor.akku_entladen",
+        },
     )
     await _setup(hass, modbus_entry)
 
@@ -207,6 +220,14 @@ async def test_bilanz_und_ersparnis_aus_der_statistik(
     assert dez["eigenverbrauch_kwh"] == pytest.approx(666)
     assert dez["bezug_kwh"] == pytest.approx(111)
     assert dez["euro"] == pytest.approx(666 * 0.30 + 222 * 0.08, abs=0.01)
+    # Haus = 666 + 111 − 88,8 + 44,4; ohne PV alles zum Bezugspreis
+    assert dez["verbrauch_kwh"] == pytest.approx(732.6)
+    assert dez["akku_euro"] == pytest.approx(44.4 * 0.30 - 88.8 * 0.08, abs=0.01)
+    # je Stunde: Haus 1,5 + 0,25 − 0,2 + 0,1 = 1,65, davon 0,25 aus dem Netz
+    assert dez["wallbox_solar_kwh"] == pytest.approx(444 * (1 - 0.25 / 1.65), abs=0.5)
+    assert ertrag["kwp"] == 9.6
+    assert ertrag["vorjahr"]["monat"]["erzeugung"] == pytest.approx(888)
+    assert ertrag["vorjahr"]["monat"]["erzeugung_vorjahr"] is None
 
 
 async def test_diagnose_mit_modbus(

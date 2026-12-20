@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import statistic_during_period
+from homeassistant.components.recorder.statistics import (
+    statistic_during_period,
+    statistics_during_period,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -30,9 +33,13 @@ from .const import (
     ENT_INV_STATUS,
     ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
+    OPT_AKKU_ENTLADEN,
+    OPT_AKKU_LADEN,
     OPT_KOSTEN,
+    OPT_KWP,
     OPT_PREISE,
     OPT_STARTWERT,
+    OPT_WALLBOX,
     SCAN_INTERVAL,
     SETTING_KEYS,
     STORE_KEY,
@@ -111,7 +118,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self._basis: dict[tuple[str, str], float | None] = {}
         self._basis_total: dict[str, float | None] = {}
         self._ersparnis: b.Ersparnis | None = None
-        self._ertrag: tuple[datetime, tuple[Any, ...], list[dict[str, Any]]] | None = None
+        self._ertrag: tuple[datetime, Any, list[dict[str, Any]], dict[str, Any]] | None = None
 
     @property
     def conf(self) -> dict[str, Any]:
@@ -301,35 +308,125 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             details=details,
         )
 
+    def _zusatz(self) -> b.Zusatz:
+        conf, sources = self.conf, self.sources()
+        return b.Zusatz(
+            bezug=sources.get(b.NETZBEZUG),
+            akku_laden=conf.get(OPT_AKKU_LADEN) or None,
+            akku_entladen=conf.get(OPT_AKKU_ENTLADEN) or None,
+            wallbox=conf.get(OPT_WALLBOX) or None,
+        )
+
+    async def _async_wallbox_solar(
+        self, preise: list[b.Preis], start: datetime, erzeugung: str, einspeisung: list[str]
+    ) -> dict[str, tuple[float, float]]:
+        """Solaranteil der Wallbox je Monat aus Stundenwerten."""
+        z = self._zusatz()
+        if not z.wallbox or not z.bezug:
+            return {}
+        ids = {
+            "erzeugung": erzeugung,
+            "einspeisung": einspeisung[0] if einspeisung else None,
+            "bezug": z.bezug,
+            "laden": z.akku_laden,
+            "entladen": z.akku_entladen,
+            "wallbox": z.wallbox,
+        }
+        wanted = {sid for sid in ids.values() if sid}
+        rows = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            dt_util.as_utc(start),
+            None,
+            wanted,
+            "hour",
+            {"energy": "kWh"},
+            {"change"},
+        )
+        stunden: dict[float, dict[str, float | None]] = {}
+        for key, sid in ids.items():
+            for row in rows.get(sid or "", []):
+                stunden.setdefault(row["start"], {})[key] = row.get("change")
+        return b.wallbox_solar(stunden, preise, dt_util.get_default_time_zone())
+
+    async def _async_vorjahr(
+        self,
+        now: datetime,
+        preise: list[b.Preis],
+        erzeugung: str,
+        einspeisung: list[str],
+        daten_ab: str | None,
+    ) -> dict[str, Any]:
+        """Jahr und Monat bis heute gegen denselben Zeitraum im Vorjahr.
+
+        ``daten_ab``: erster Monat mit Erzeugung ("2024-02"); lag der Vergleichszeitraum
+        davor, bleibt das Vorjahr leer statt 0.
+        """
+        out: dict[str, Any] = {}
+        now = now.replace(minute=0, second=0, microsecond=0)
+        try:
+            vor = now.replace(year=now.year - 1)
+        except ValueError:  # 29. Februar
+            vor = now.replace(year=now.year - 1, day=28)
+        for name, a, a_vor in (
+            ("jahr", now.replace(month=1, day=1, hour=0), vor.replace(month=1, day=1, hour=0)),
+            ("monat", now.replace(day=1, hour=0), vor.replace(day=1, hour=0)),
+        ):
+            jetzt_euro, _ = await b.ersparnis_im_zeitraum(
+                preise, a, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+            )
+            vor_euro, vor_det = await b.ersparnis_im_zeitraum(
+                preise, a_vor, vor, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+            )
+            voll = daten_ab is not None and f"{a_vor.year:04d}-{a_vor.month:02d}" >= daten_ab
+            out[name] = {
+                "erzeugung": await self._change(erzeugung, a, now),
+                "erzeugung_vorjahr": await self._change(erzeugung, a_vor, vor) if voll else None,
+                "euro": jetzt_euro,
+                "euro_vorjahr": vor_euro if voll and vor_det else None,
+            }
+        return out
+
     async def async_ertrag(self) -> dict[str, Any]:
-        """Für das Panel: Amortisation, Prognose und Ersparnis je Monat (1 Stunde gemerkt)."""
+        """Für das Panel: Amortisation, Prognose, Monate, Vorjahr (Monate 1 Stunde gemerkt)."""
         now = dt_util.now()
         sources = self.sources()
         preise = self.preise
         erzeugung = sources.get(b.ERZEUGUNG)
         conf = self.conf
         einspeisung = [s for s in (sources.get(b.EINSPEISUNG), sources.get(EINSPEISUNG_WR)) if s]
-        key = (tuple(preise), erzeugung, tuple(einspeisung), sources.get(b.NETZBEZUG))
-        if self._ertrag and self._ertrag[1] == key and now - self._ertrag[0] < ERTRAG_CACHE:
-            monate = self._ertrag[2]
+        zusatz = self._zusatz()
+        key = (tuple(preise), erzeugung, tuple(einspeisung), zusatz)
+        cache = self._ertrag
+        if cache and cache[1] == key and now - cache[0] < ERTRAG_CACHE:
+            monate, vorjahr = cache[2], cache[3]
         elif erzeugung and preise:
             monate = await b.ersparnis_je_monat(
-                preise,
-                now,
-                self._change,
-                erzeugung=erzeugung,
-                einspeisung=einspeisung,
-                bezug=sources.get(b.NETZBEZUG),
-            )
-            self._ertrag = (now, key, monate)
+                preise, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung,
+                zusatz=zusatz,
+            )  # fmt: skip
+            erster = preise[0].ab
+            beginn = datetime(erster.year, erster.month, erster.day, tzinfo=now.tzinfo)
+            solar = await self._async_wallbox_solar(preise, beginn, erzeugung, einspeisung)
+            for zeile in monate:
+                kwh, euro = solar.get(zeile["monat"], (None, None))
+                if zusatz.wallbox and zusatz.bezug:
+                    zeile["wallbox_solar_kwh"] = kwh or 0.0
+                    zeile["wallbox_solar_euro"] = euro or 0.0
+            daten_ab = next((m["monat"] for m in monate if (m["erzeugung_kwh"] or 0) > 0), None)
+            vorjahr = await self._async_vorjahr(now, preise, erzeugung, einspeisung, daten_ab)
+            self._ertrag = (now, key, monate, vorjahr)
         else:
-            monate = []
+            monate, vorjahr = [], {}
         ersparnis = self._ersparnis
         datum = ersparnis.voraussichtlich(now.date()) if ersparnis else None
         return {
             "preise": bool(preise),
             "kosten": float(conf.get(OPT_KOSTEN) or 0),
             "startwert": float(conf.get(OPT_STARTWERT) or 0),
+            "kwp": float(conf.get(OPT_KWP) or 0),
+            "akku": bool(zusatz.akku_laden and zusatz.akku_entladen),
+            "wallbox": bool(zusatz.wallbox),
             "gesamt": ersparnis.gesamt if ersparnis else None,
             "heute": ersparnis.heute if ersparnis else None,
             "jahr": ersparnis.jahr if ersparnis else None,
@@ -346,6 +443,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
                 if preise
                 else None
             ),
+            "vorjahr": vorjahr,
             "monate": monate,
         }
 

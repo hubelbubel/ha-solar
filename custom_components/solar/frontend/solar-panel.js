@@ -958,27 +958,61 @@ export function ertragKurve(monate, startwert = 0) {
   });
 }
 
-/** Summen je Jahr mit Eigenverbrauchsquote und Autarkie (%); Autarkie nur, wenn jeder Monat einen Bezug hat. */
-export function ertragJahre(monate) {
+const SUMMEN = ["euro", "erzeugung_kwh", "eigenverbrauch_kwh", "einspeisung_kwh", "bezug_kwh", "verbrauch_kwh",
+  "ohne_pv_euro", "mit_pv_euro", "akku_euro", "akku_entladen_kwh", "wallbox_kwh", "wallbox_solar_kwh", "wallbox_solar_euro"];
+
+/** Summen über Monate; ein Feld ist null, wenn es in keinem Monat vorkommt. voll[feld]: in jedem Monat vorhanden. */
+export function ertragSumme(monate) {
+  const out = { monate: 0, voll: {} };
+  for (const key of SUMMEN) { out[key] = null; out.voll[key] = true; }
+  for (const m of monate || []) {
+    out.monate += 1;
+    for (const key of SUMMEN) {
+      const v = m[key];
+      if (v === null || v === undefined) { out.voll[key] = false; continue; }
+      out[key] = (out[key] ?? 0) + v;
+    }
+  }
+  for (const key of SUMMEN) if (out[key] !== null) out[key] = Math.round(out[key] * 100) / 100;
+  return out;
+}
+
+/** Summen je Jahr mit Eigenverbrauchsquote, Autarkie (%) und Ertrag je kWp; Autarkie nur, wenn jeder Monat einen Bezug hat. */
+export function ertragJahre(monate, kwp = 0) {
   const jahre = new Map();
   for (const m of monate || []) {
     const jahr = m.monat.slice(0, 4);
-    const j = jahre.get(jahr) ?? { jahr, monate: 0, euro: 0, erzeugung: 0, eigen: 0, einspeisung: 0, bezug: 0, bezugVoll: true };
-    j.monate += 1;
-    j.euro += m.euro || 0;
-    j.erzeugung += m.erzeugung_kwh || 0;
-    j.eigen += m.eigenverbrauch_kwh || 0;
-    j.einspeisung += m.einspeisung_kwh || 0;
-    if (m.bezug_kwh === null || m.bezug_kwh === undefined) j.bezugVoll = false;
-    else j.bezug += m.bezug_kwh;
-    jahre.set(jahr, j);
+    if (!jahre.has(jahr)) jahre.set(jahr, []);
+    jahre.get(jahr).push(m);
   }
-  return [...jahre.values()].map((j) => ({
-    jahr: j.jahr, monate: j.monate, euro: Math.round(j.euro * 100) / 100,
-    erzeugung: Math.round(j.erzeugung), eigen: Math.round(j.eigen), einspeisung: Math.round(j.einspeisung),
-    quote: j.erzeugung > 0 ? Math.round((j.eigen / j.erzeugung) * 1000) / 10 : null,
-    autarkie: j.bezugVoll && j.eigen + j.bezug > 0 ? Math.round((j.eigen / (j.eigen + j.bezug)) * 1000) / 10 : null,
-  }));
+  return [...jahre.entries()].map(([jahr, list]) => {
+    const z = ertragSumme(list);
+    const erz = z.erzeugung_kwh ?? 0, eigen = z.eigenverbrauch_kwh ?? 0;
+    return {
+      jahr, monate: z.monate, euro: z.euro ?? 0,
+      erzeugung: Math.round(erz), eigen: Math.round(eigen), einspeisung: Math.round(z.einspeisung_kwh ?? 0),
+      quote: erz > 0 ? Math.round((eigen / erz) * 1000) / 10 : null,
+      autarkie: z.voll.bezug_kwh && eigen + (z.bezug_kwh ?? 0) > 0 ? Math.round((eigen / (eigen + z.bezug_kwh)) * 1000) / 10 : null,
+      jeKwp: kwp > 0 ? Math.round(erz / kwp) : null,
+      summe: z,
+    };
+  });
+}
+
+/** Die letzten n Monate mit Erzeugung und derselbe Monat im Vorjahr (null, wenn nicht erfasst). */
+export function vorjahrMonate(monate, n = 12) {
+  const map = new Map((monate || []).map((m) => [m.monat, m]));
+  return (monate || []).slice(-n).map((m) => {
+    const [y, mo] = m.monat.split("-");
+    const vor = map.get(`${Number(y) - 1}-${mo}`);
+    return { monat: m.monat, kwh: m.erzeugung_kwh ?? null, vorjahr: vor?.erzeugung_kwh ?? null };
+  });
+}
+
+/** Veränderung in Prozent, gerundet; null ohne Vergleich. */
+export function prozentDiff(jetzt, vorher) {
+  if (jetzt === null || jetzt === undefined || !vorher) return null;
+  return Math.round(((jetzt - vorher) / vorher) * 100);
 }
 
 /** Monatsindex (Jahr × 12 + Monat − 1) aus "2026-12" oder "2026-12-20". */
@@ -1128,6 +1162,12 @@ button.info[aria-expanded="true"] { background: var(--ds-gold); border-color: va
 .years th:first-child, .years td:first-child { text-align: left; }
 .years th { color: var(--ink-2); font-weight: 600; font-size: 12px; }
 .years-wrap { overflow-x: auto; }
+.money-plot .nj { fill: var(--c-pv); }
+.money-plot .vj { fill: color-mix(in srgb, var(--ink) 30%, transparent); }
+.money-plot .key { display: inline-flex; align-items: center; gap: 6px; }
+.money-plot .key::before { content: ""; width: 10px; height: 10px; border-radius: 2px; }
+.money-plot .key.nj::before { background: var(--c-pv); }
+.money-plot .key.vj::before { background: color-mix(in srgb, var(--ink) 30%, transparent); }
 table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 10px 8px 0; text-align: right; border-top: 1px solid var(--rule); white-space: nowrap; }
 th { color: var(--ink-2); font-weight: 400; border-top: 0; }
@@ -2914,20 +2954,101 @@ class SolarPanel extends HTMLElement {
           h("dd", {}, e.preis ? `${(e.preis.bezug * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} ct` : "–",
             h("small", {}, e.preis ? `Bezug, Vergütung ${(e.preis.verguetung * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} ct` : ""))))));
 
+    const num = (v, unit = "") => (v === null || v === undefined ? "–" : `${Math.round(v).toLocaleString("de-DE")}${unit}`);
+    const diff = (jetzt, vorher) => {
+      const d = prozentDiff(jetzt, vorher);
+      return d === null ? "kein Vorjahr erfasst" : `Vorjahr ${num(vorher, " kWh")}, ${d > 0 ? "+" : ""}${d} %`;
+    };
+    const fact = (label, value, small) => h("div", {}, h("dt", {}, label), h("dd", {}, value, small ? h("small", {}, small) : null));
+    const optionen = h("p", { class: "note" }, "In den Optionen unter „Anlagenleistung, Akku und Wallbox“ eintragen. ", h("a", { href, onclick: nav }, "Öffnen"));
+
+    // Vergleich mit dem Vorjahr
+    const vj = e.vorjahr || {};
+    if (vj.jahr || vj.monat) {
+      const reihe = vorjahrMonate(e.monate, 12);
+      nodes.push(h("section", {}, h("h2", {}, "Vergleich mit dem Vorjahr"),
+        h("dl", { class: "facts" },
+          vj.monat ? fact("Dieser Monat bis heute", num(vj.monat.erzeugung, " kWh"), diff(vj.monat.erzeugung, vj.monat.erzeugung_vorjahr)) : null,
+          vj.jahr ? fact("Dieses Jahr bis heute", num(vj.jahr.erzeugung, " kWh"), diff(vj.jahr.erzeugung, vj.jahr.erzeugung_vorjahr)) : null,
+          vj.jahr ? fact("Ersparnis dieses Jahr", fmtEuro(vj.jahr.euro), vj.jahr.euro_vorjahr === null ? "kein Vorjahr erfasst" : `Vorjahr bis heute ${fmtEuro(vj.jahr.euro_vorjahr)}`) : null),
+        reihe.some((r) => r.vorjahr !== null) ? this._vorjahrPlot(reihe) : null));
+    }
+
+    // Stromkosten mit und ohne PV
+    const alle = ertragSumme(e.monate);
+    const diesesJahr = ertragSumme((e.monate || []).filter((m) => m.monat.startsWith(String(new Date(now).getFullYear()))));
+    if (alle.ohne_pv_euro !== null) {
+      nodes.push(h("section", {}, h("h2", {}, "Stromkosten mit und ohne PV"),
+        h("dl", { class: "facts" },
+          fact("Ohne PV dieses Jahr", fmtEuro(diesesJahr.ohne_pv_euro), `${num(diesesJahr.verbrauch_kwh, " kWh")} Verbrauch zum Bezugspreis`),
+          fact("Mit PV dieses Jahr", fmtEuro(diesesJahr.mit_pv_euro), "Bezug minus Vergütung"),
+          fact("Ohne PV seit Beginn", fmtEuro(alle.ohne_pv_euro), alle.voll.ohne_pv_euro ? "" : "nur Monate mit Netzzähler"),
+          fact("Mit PV seit Beginn", fmtEuro(alle.mit_pv_euro))),
+        h("p", { class: "foot" }, "Verbrauch = Eigenverbrauch + Netzbezug, mit Akku abzüglich Laden und zuzüglich Entladen. Ohne PV wäre alles zum Bezugspreis gekauft worden.")));
+    }
+
+    // Anteile von Akku und Wallbox
+    const anteil = h("section", {}, h("h2", {}, "Akku und Wallbox"));
+    const facts = h("dl", { class: "facts" });
+    if (e.akku) {
+      facts.append(
+        fact("Akku dieses Jahr", fmtEuro(diesesJahr.akku_euro), `${num(diesesJahr.akku_entladen_kwh, " kWh")} entladen`),
+        fact("Akku seit Beginn", fmtEuro(alle.akku_euro), e.kosten > 0 && alle.akku_euro ? `${(alle.akku_euro / (e.gesamt || 1) * 100).toLocaleString("de-DE", { maximumFractionDigits: 0 })} % der Ersparnis` : ""));
+    }
+    if (e.wallbox) {
+      const quote = (z) => (z.wallbox_kwh ? `${Math.round((z.wallbox_solar_kwh / z.wallbox_kwh) * 100)} % von ${num(z.wallbox_kwh, " kWh")}` : "");
+      facts.append(
+        fact("Wallbox mit Sonne dieses Jahr", num(diesesJahr.wallbox_solar_kwh, " kWh"), `${quote(diesesJahr)}, Wert ${fmtEuro(diesesJahr.wallbox_solar_euro)}`),
+        fact("Wallbox mit Sonne seit Beginn", num(alle.wallbox_solar_kwh, " kWh"), `${quote(alle)}, Wert ${fmtEuro(alle.wallbox_solar_euro)}`));
+    }
+    if (e.akku || e.wallbox) {
+      anteil.append(facts, h("p", { class: "foot" },
+        "Akku: Entladen × Bezugspreis − Laden × Vergütung (geladen wird aus PV, das wäre sonst eingespeist worden). Wallbox: je Stunde der Anteil des Verbrauchs, der aus der Anlage kam, mal Bezugspreis; eine Schätzung."));
+    } else {
+      anteil.append(h("p", { class: "reason" }, "Noch keine Zähler für Akku und Wallbox gewählt."), optionen);
+    }
+    nodes.push(anteil);
+
     // Jahre
-    const jahre = ertragJahre(e.monate);
+    const jahre = ertragJahre(e.monate, e.kwp);
     if (jahre.length) {
-      const num = (v, unit = "") => (v === null || v === undefined ? "–" : `${v.toLocaleString("de-DE")}${unit}`);
+      const spalten = ["Jahr", "Erzeugung", ...(e.kwp > 0 ? ["je kWp"] : []), "Eigenverbr.", "Einspeisung", "Quote", "Autarkie", "Ersparnis"];
       nodes.push(h("section", {}, h("h2", {}, "Je Jahr"),
         h("div", { class: "years-wrap" }, h("table", { class: "years" },
-          h("thead", {}, h("tr", {}, ["Jahr", "Erzeugung", "Eigenverbr.", "Einspeisung", "Quote", "Autarkie", "Ersparnis"].map((t) => h("th", {}, t)))),
+          h("thead", {}, h("tr", {}, spalten.map((t) => h("th", {}, t)))),
           h("tbody", {}, jahre.slice().reverse().map((j) => h("tr", {},
             h("td", {}, j.monate < 12 ? `${j.jahr}*` : j.jahr),
-            h("td", {}, num(j.erzeugung, " kWh")), h("td", {}, num(j.eigen, " kWh")), h("td", {}, num(j.einspeisung, " kWh")),
-            h("td", {}, num(j.quote, " %")), h("td", {}, num(j.autarkie, " %")), h("td", {}, fmtEuro(j.euro))))))),
-        h("p", { class: "foot" }, "* Jahr nicht vollständig erfasst. Quote: Anteil der Erzeugung, der im Haus oder im Akku blieb. Autarkie: Anteil des Verbrauchs, der aus der Anlage kam.")));
+            h("td", {}, num(j.erzeugung, " kWh")),
+            e.kwp > 0 ? h("td", {}, num(j.jeKwp)) : null,
+            h("td", {}, num(j.eigen, " kWh")), h("td", {}, num(j.einspeisung, " kWh")),
+            h("td", {}, j.quote === null ? "–" : `${j.quote.toLocaleString("de-DE")} %`),
+            h("td", {}, j.autarkie === null ? "–" : `${j.autarkie.toLocaleString("de-DE")} %`), h("td", {}, fmtEuro(j.euro))))))),
+        h("p", { class: "foot" }, `* Jahr nicht vollständig erfasst. ${e.kwp > 0 ? `Je kWp: Erzeugung ÷ ${e.kwp.toLocaleString("de-DE")} kWp; in Süddeutschland sind 900 bis 1.100 kWh im Jahr üblich. ` : ""}Quote: Anteil der Erzeugung, der im Haus oder im Akku blieb. Autarkie: Anteil des Verbrauchs, der aus der Anlage kam.`),
+        e.kwp > 0 ? null : h("p", { class: "note" }, "Für den Ertrag je kWp die Anlagenleistung eintragen. ", h("a", { href, onclick: nav }, "Optionen öffnen"))));
     }
     this.$.mBody.replaceChildren(...nodes);
+  }
+
+  _vorjahrPlot(reihe) {
+    const W = Math.max(300, Math.min(1000, (this.$.mBody.clientWidth || 640) - 44)), H = 170, L = 46, R = 8, T = 10, B = 24;
+    const max = Math.max(1, ...reihe.flatMap((r) => [r.kwh ?? 0, r.vorjahr ?? 0])) * 1.1;
+    const slot = (W - L - R) / reihe.length;
+    const bw = Math.max(3, Math.min(16, slot * 0.34));
+    const y = (v) => T + (1 - v / max) * (H - T - B);
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Erzeugung je Monat gegen das Vorjahr" });
+    for (const v of niceTicks(0, max, 3)) {
+      svg.append(s("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+        s("text", { class: "tick", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, v.toLocaleString("de-DE")));
+    }
+    reihe.forEach((r, i) => {
+      const cx = L + slot * (i + 0.5);
+      if (r.vorjahr !== null) svg.append(s("rect", { class: "vj", x: cx - bw - 1, y: y(r.vorjahr), width: bw, height: y(0) - y(r.vorjahr), rx: 2 }));
+      if (r.kwh !== null) svg.append(s("rect", { class: "nj", x: cx + 1, y: y(r.kwh), width: bw, height: y(0) - y(r.kwh), rx: 2 }));
+      const mo = Number(r.monat.slice(5));
+      if (slot >= 22 || i % 2 === 0) svg.append(s("text", { class: "tick", x: cx, y: H - 6, "text-anchor": "middle" }, MONATE[mo - 1].slice(0, 3)));
+    });
+    return h("div", { class: "money-plot" }, svg,
+      h("p", { class: "plot-title" }, h("span", { class: "key nj" }, "dieses Jahr"), h("span", { class: "key vj" }, "Vorjahr"), "Erzeugung je Monat in kWh"));
   }
 
   _ertragPlot(kurve, e, now) {

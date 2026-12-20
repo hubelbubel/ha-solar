@@ -39,6 +39,22 @@ GRID_SUGGESTIONS: Final[dict[str, str]] = {
 OPT_KOSTEN: Final = "anschaffungskosten"
 OPT_STARTWERT: Final = "ersparnis_startwert"
 OPT_PREISE: Final = "preise"
+OPT_KWP: Final = "anlagenleistung_kwp"
+OPT_AKKU_LADEN: Final = "ent_akku_laden"
+OPT_AKKU_ENTLADEN: Final = "ent_akku_entladen"
+OPT_WALLBOX: Final = "ent_wallbox_energie"
+ZUSATZ_KEYS: Final = (OPT_AKKU_LADEN, OPT_AKKU_ENTLADEN, OPT_WALLBOX)
+# Vorschläge: erster Energiezähler, dessen ID alle Wörter einer Gruppe enthält
+ZUSATZ_VORSCHLAG: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
+    OPT_AKKU_LADEN: (("marstek", "total_charg"), ("battery", "charge", "total")),
+    OPT_AKKU_ENTLADEN: (("marstek", "total_discharg"), ("battery", "discharge", "total")),
+    OPT_WALLBOX: (
+        ("go_e", "total"),
+        ("go_echarger", "eto"),
+        ("go_echarger", "energy"),
+        ("wallbox", "total"),
+    ),
+}
 
 ISSUE_YAML: Final = "azzurro_yaml_aktiv"
 ISSUE_UMZUG: Final = "umzug"

@@ -121,6 +121,7 @@
         "title": "Settings",
         "menu_options": {
           "ersparnis": "Prices and savings",
+          "anlage": "System size, battery and wallbox",
           "anhaengen": "Append older meter statistics",
           "reparieren": "Repair meter statistics"
         }
@@ -150,6 +151,22 @@
       "reparieren_ok": {
         "title": "Correct outliers?",
         "description": "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting corrects the sums in one go; this can take a minute or two. Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change."
+      },
+      "anlage": {
+        "title": "System size, battery and wallbox",
+        "description": "For the “Yield” tab: yield per kWp, the battery’s share of the savings (discharge × price − charge × tariff) and the solar share of the wallbox (estimated hour by hour from the share of house consumption covered by the system).",
+        "data": {
+          "anlagenleistung_kwp": "System size",
+          "ent_akku_laden": "Battery charged (meter)",
+          "ent_akku_entladen": "Battery discharged (meter)",
+          "ent_wallbox_energie": "Wallbox energy (meter)"
+        },
+        "data_description": {
+          "anlagenleistung_kwp": "Peak power of the modules in kWp, for the yield per kWp. 0: not set.",
+          "ent_akku_laden": "Total meter in kWh, e.g. Marstek “total charge”. Empty: no battery.",
+          "ent_akku_entladen": "Total meter in kWh, e.g. Marstek “total discharge”.",
+          "ent_wallbox_energie": "Total wallbox meter in kWh. Empty: no wallbox."
+        }
       },
       "ersparnis": {
         "title": "Savings",

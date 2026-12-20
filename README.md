@@ -118,7 +118,19 @@ Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tag
 | Verlauf | Anlage (Wechselrichter gegen Summe der Optimierer, Spannung, Strom) oder einzelne Paneele, 24 h, 48 h, 7 Tage |
 | Vergleich | Wechselrichter und Optimierer je String, Ertrag je Paneel gegen den Median |
 | Auswertung | Befunde der letzten 7 Tage, CSV-Export (4 Tabellen) |
-| Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Tabelle je Jahr (Erzeugung, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
+| Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Vergleich mit dem Vorjahr, Stromkosten mit und ohne PV, Anteile von Akku und Wallbox, Tabelle je Jahr (Erzeugung, je kWp, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
+
+Rechnungen im Reiter Ertrag (je Preisabschnitt mit dem Preis, der damals galt):
+
+| Größe | Rechnung |
+|---|---|
+| Vorjahr | Monat und Jahr bis heute gegen denselben Zeitraum ein Jahr früher; leer, wenn das Vorjahr nicht erfasst ist |
+| Je kWp | Erzeugung im Jahr ÷ Anlagenleistung (Optionen → „Anlagenleistung, Akku und Wallbox“) |
+| Verbrauch | Eigenverbrauch + Netzbezug − Akku laden + Akku entladen |
+| Kosten ohne PV | Verbrauch × Bezugspreis |
+| Kosten mit PV | Netzbezug × Bezugspreis − Einspeisung × Vergütung |
+| Akku | Entladen × Bezugspreis − Laden × Vergütung (Laden nur aus PV) |
+| Wallbox mit Sonne | je Stunde Ladung × (1 − Netzbezug ÷ Verbrauch); Wert × Bezugspreis; Schätzung |
 
 Prognose im Reiter Ertrag: offener Betrag ÷ Ersparnis der letzten 365 Tage, also gleichmäßig zu den heutigen Mengen und Preisen fortgeschrieben; über 60 Jahre gilt als „keine Prognose“. Die Monate rechnet Solar aus der Langzeitstatistik mit den Preisen, die damals galten, und merkt sie sich eine Stunde.
 
@@ -214,4 +226,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.3.0. 49 Python-Tests und 23 Node-Tests.
+Version 0.3.0. 51 Python-Tests und 24 Node-Tests.

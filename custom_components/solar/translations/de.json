@@ -121,6 +121,7 @@
         "title": "Einstellungen",
         "menu_options": {
           "ersparnis": "Strompreise und Ersparnis",
+          "anlage": "Anlagenleistung, Akku und Wallbox",
           "anhaengen": "Ältere Zählerstatistik anhängen",
           "reparieren": "Zählerstatistik reparieren"
         }
@@ -150,6 +151,22 @@
       "reparieren_ok": {
         "title": "Ausreißer korrigieren?",
         "description": "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen in einem Rutsch korrigiert; das kann ein bis zwei Minuten dauern. Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich."
+      },
+      "anlage": {
+        "title": "Anlagenleistung, Akku und Wallbox",
+        "description": "Für den Reiter „Ertrag“: Ertrag je kWp, Anteil des Akkus an der Ersparnis (Entladen × Bezugspreis − Laden × Vergütung) und Solaranteil der Wallbox (je Stunde geschätzt aus dem Anteil des Hausverbrauchs, der aus der Anlage kam).",
+        "data": {
+          "anlagenleistung_kwp": "Anlagenleistung",
+          "ent_akku_laden": "Akku geladen (Zähler)",
+          "ent_akku_entladen": "Akku entladen (Zähler)",
+          "ent_wallbox_energie": "Wallbox geladen (Zähler)"
+        },
+        "data_description": {
+          "anlagenleistung_kwp": "Spitzenleistung der Module in kWp, für den Ertrag je kWp. 0: keine Angabe.",
+          "ent_akku_laden": "Gesamtzähler in kWh, etwa „total charge“ des Marstek. Leer: ohne Akku.",
+          "ent_akku_entladen": "Gesamtzähler in kWh, etwa „total discharge“ des Marstek.",
+          "ent_wallbox_energie": "Gesamtzähler der Wallbox in kWh. Leer: ohne Wallbox."
+        }
       },
       "ersparnis": {
         "title": "Ersparnis",

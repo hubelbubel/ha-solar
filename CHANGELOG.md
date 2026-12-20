@@ -2,7 +2,9 @@
 
 ## 0.3.0 – 20.12.2026
 
-- Neuer Reiter „Ertrag“ im Panel: wie viel der Anlage schon abbezahlt ist, voraussichtliches Datum der Amortisation, Kurve der Ersparnis seit Inbetriebnahme mit Prognose und eine Tabelle je Jahr mit Erzeugung, Eigenverbrauch, Einspeisung, Eigenverbrauchsquote, Autarkie und Ersparnis.
+- Neuer Reiter „Ertrag“ im Panel: wie viel der Anlage schon abbezahlt ist, voraussichtliches Datum der Amortisation, Kurve der Ersparnis seit Inbetriebnahme mit Prognose und eine Tabelle je Jahr mit Erzeugung, Ertrag je kWp, Eigenverbrauch, Einspeisung, Eigenverbrauchsquote, Autarkie und Ersparnis.
+- Im Reiter „Ertrag“ außerdem: Vergleich mit dem Vorjahr (Monat und Jahr bis heute, Erzeugung je Monat als Balken), Stromkosten mit und ohne PV, Anteil des Akkus an der Ersparnis und wie viel die Wallbox mit Sonne geladen hat.
+- Optionen: „Anlagenleistung, Akku und Wallbox“ mit Vorschlägen für Marstek und go-e.
 
 ## 0.2.2 – 20.12.2026
 

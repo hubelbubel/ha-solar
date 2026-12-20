@@ -107,6 +107,24 @@ REPARIEREN_FIELDS: dict[str, tuple[T, T]] = {
         ),
     ),
 }
+ANLAGE_FIELDS: dict[str, tuple[T, T]] = {
+    "anlagenleistung_kwp": (
+        ("Anlagenleistung", "System size"),
+        ("Spitzenleistung der Module in kWp, für den Ertrag je kWp. 0: keine Angabe.", "Peak power of the modules in kWp, for the yield per kWp. 0: not set."),
+    ),
+    "ent_akku_laden": (
+        ("Akku geladen (Zähler)", "Battery charged (meter)"),
+        ("Gesamtzähler in kWh, etwa „total charge“ des Marstek. Leer: ohne Akku.", "Total meter in kWh, e.g. Marstek “total charge”. Empty: no battery."),
+    ),
+    "ent_akku_entladen": (
+        ("Akku entladen (Zähler)", "Battery discharged (meter)"),
+        ("Gesamtzähler in kWh, etwa „total discharge“ des Marstek.", "Total meter in kWh, e.g. Marstek “total discharge”."),
+    ),
+    "ent_wallbox_energie": (
+        ("Wallbox geladen (Zähler)", "Wallbox energy (meter)"),
+        ("Gesamtzähler der Wallbox in kWh. Leer: ohne Wallbox.", "Total wallbox meter in kWh. Empty: no wallbox."),
+    ),
+}
 OPTION_FIELDS: dict[str, tuple[T, T]] = {
     "anschaffungskosten": (
         ("Anschaffungskosten", "Purchase cost"),
@@ -183,6 +201,7 @@ OPTIONS: dict[str, Any] = {
             "title": ("Einstellungen", "Settings"),
             "menu_options": {
                 "ersparnis": ("Strompreise und Ersparnis", "Prices and savings"),
+                "anlage": ("Anlagenleistung, Akku und Wallbox", "System size, battery and wallbox"),
                 "anhaengen": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
                 "reparieren": ("Zählerstatistik reparieren", "Repair meter statistics"),
             },
@@ -209,6 +228,14 @@ OPTIONS: dict[str, Any] = {
                 "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen in einem Rutsch korrigiert; das kann ein bis zwei Minuten dauern. Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich.",
                 "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting corrects the sums in one go; this can take a minute or two. Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change.",
             ),
+        },
+        "anlage": {
+            "title": ("Anlagenleistung, Akku und Wallbox", "System size, battery and wallbox"),
+            "description": (
+                "Für den Reiter „Ertrag“: Ertrag je kWp, Anteil des Akkus an der Ersparnis (Entladen × Bezugspreis − Laden × Vergütung) und Solaranteil der Wallbox (je Stunde geschätzt aus dem Anteil des Hausverbrauchs, der aus der Anlage kam).",
+                "For the “Yield” tab: yield per kWp, the battery’s share of the savings (discharge × price − charge × tariff) and the solar share of the wallbox (estimated hour by hour from the share of house consumption covered by the system).",
+            ),
+            "fields": "anlage",
         },
         "ersparnis": {
             "title": ("Ersparnis", "Savings"),
@@ -374,6 +401,7 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
         "modbus": MODBUS_FIELDS,
         "sources": FIELDS,
         "options": OPTION_FIELDS,
+        "anlage": ANLAGE_FIELDS,
         "anhaengen": ANHAENGEN_FIELDS,
         "reparieren": REPARIEREN_FIELDS,
     }[kind]

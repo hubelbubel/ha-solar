@@ -138,3 +138,46 @@ def test_ausreisser_nach_kurzem_lesefehler() -> None:
 def test_ausreisser_keine_bei_normalem_verlauf() -> None:
     rows = [{"start": 3600.0 * i, "state": 50.0 + 3 * i, "sum": 3.0 * i} for i in range(48)]
     assert b.ausreisser(rows, 20) == []
+
+
+def test_wallbox_solaranteil_je_stunde() -> None:
+    preise = [b.Preis(date(2026, 1, 1), 0.30, 0.08)]
+    t = datetime(2026, 6, 1, 12, tzinfo=UTC).timestamp()
+    stunden = {
+        # Mittag: Haus 2 + Wallbox 11 kWh, Bezug 3 → 10/13 aus der Anlage
+        t: {"erzeugung": 10.0, "einspeisung": 0.0, "bezug": 3.0, "wallbox": 11.0},
+        # Nacht: alles aus dem Netz
+        t + 12 * 3600: {"erzeugung": 0.0, "einspeisung": 0.0, "bezug": 11.0, "wallbox": 11.0},
+        # Akku deckt die Ladung
+        t + 13 * 3600: {
+            "erzeugung": 0.0,
+            "einspeisung": 0.0,
+            "bezug": 0.0,
+            "entladen": 5.0,
+            "wallbox": 4.5,
+        },
+    }
+    kwh, euro = b.wallbox_solar(stunden, preise, UTC)["2026-06"]
+    solar = 11 * 10 / 13 + 4.5
+    assert kwh == pytest.approx(solar, abs=0.05)
+    assert euro == pytest.approx(solar * 0.30, abs=0.02)
+
+
+async def test_monate_mit_akku_und_kosten_ohne_pv() -> None:
+    preise = [b.Preis(date(2026, 1, 1), 0.30, 0.08)]
+    werte = {"erz": 300.0, "exp": 100.0, "bez": 150.0, "laden": 50.0, "entladen": 45.0}
+
+    async def change(sid: str, start: datetime, end: datetime) -> float | None:
+        return werte.get(sid)
+
+    end = datetime(2026, 2, 1, tzinfo=UTC)
+    [jan] = await b.ersparnis_je_monat(
+        preise, end, change, erzeugung="erz", einspeisung=["exp"],
+        zusatz=b.Zusatz(bezug="bez", akku_laden="laden", akku_entladen="entladen"),
+    )  # fmt: skip
+    assert jan["eigenverbrauch_kwh"] == 200
+    assert jan["verbrauch_kwh"] == 200 + 150 - 50 + 45
+    assert jan["ohne_pv_euro"] == pytest.approx(345 * 0.30)
+    assert jan["mit_pv_euro"] == pytest.approx(150 * 0.30 - 100 * 0.08)
+    assert jan["akku_euro"] == pytest.approx(45 * 0.30 - 50 * 0.08)
+    assert jan["wallbox_kwh"] is None
