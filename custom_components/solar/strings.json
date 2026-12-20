@@ -131,11 +131,13 @@
         "description": "Copies the hourly values of an earlier meter in front of the chosen meter and joins the sums without a gap. Afterwards the energy dashboard needs only that one meter. Only hours before the target's first hour are copied; running it twice does no harm. Writes to the database: make a backup first. The old statistics stay and can be deleted under Developer tools → Statistics.",
         "data": {
           "quelle": "Older meter",
-          "ziel": "Meter in Solar"
+          "ziel": "Meter in Solar",
+          "ab": "Only hours from"
         },
         "data_description": {
           "quelle": "Statistics whose hours are copied.",
-          "ziel": "Generation or one of the chosen grid meters."
+          "ziel": "Generation or one of the chosen grid meters.",
+          "ab": "Empty: everything before the target. Otherwise only from this day, e.g. if the meter measured only a part before."
         }
       },
       "reparieren": {

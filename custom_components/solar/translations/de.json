@@ -131,11 +131,13 @@
         "description": "Kopiert die Stundenwerte eines früheren Zählers (etwa eines alten Sensors des Wechselrichters) vor den Anfang des gewählten Zählers und schließt die Summen lückenlos an. Danach reicht im Energie-Dashboard der eine Zähler. Übernommen wird nur, was vor der ersten Stunde des Ziels liegt; doppelt ausführen schadet nicht. Schreibt in die Datenbank: vorher ein Backup anlegen. Die alte Statistik bleibt stehen und lässt sich unter Entwicklerwerkzeuge → Statistik löschen.",
         "data": {
           "quelle": "Älterer Zähler",
-          "ziel": "Zähler in Solar"
+          "ziel": "Zähler in Solar",
+          "ab": "Nur Stunden ab"
         },
         "data_description": {
           "quelle": "Statistik, deren Stunden übernommen werden.",
-          "ziel": "Erzeugung oder einer der gewählten Netzzähler."
+          "ziel": "Erzeugung oder einer der gewählten Netzzähler.",
+          "ab": "Leer: alles vor dem Ziel. Sonst nur ab diesem Tag, etwa wenn der Zähler vorher nur einen Teil gemessen hat."
         }
       },
       "reparieren": {

@@ -39,7 +39,9 @@ async def async_kandidaten(hass: HomeAssistant, ziel: str) -> list[str]:
     )
 
 
-async def async_anhaengen(hass: HomeAssistant, quelle: str, ziel: str) -> int:
+async def async_anhaengen(
+    hass: HomeAssistant, quelle: str, ziel: str, ab: datetime | None = None
+) -> int:
     """Kopiert die Stunden von ``quelle`` vor den Anfang von ``ziel``; Rückgabe: Anzahl."""
     instance = get_instance(hass)
     meta = await instance.async_add_executor_job(partial(get_metadata, hass, statistic_ids={ziel}))
@@ -58,7 +60,7 @@ async def async_anhaengen(hass: HomeAssistant, quelle: str, ziel: str) -> int:
         {"energy": unit},
         {"sum", "state"},
     )
-    neu = anhaengen(rows.get(quelle, []), rows.get(ziel, []))
+    neu = anhaengen(rows.get(quelle, []), rows.get(ziel, []), ab.timestamp() if ab else None)
     if not neu:
         return 0
     async_import_statistics(

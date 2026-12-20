@@ -2,7 +2,7 @@
 
 ## 0.3.1 – 20.12.2026
 
-- „Ältere Zählerstatistik anhängen“ geht jetzt auch an die gewählten Netzzähler (Bezug und Einspeisung).
+- „Ältere Zählerstatistik anhängen“ geht jetzt auch an die gewählten Netzzähler (Bezug und Einspeisung) und kann erst ab einem Tag übernehmen (für Zähler, die vorher etwas anderes gemessen haben).
 - Hat der gewählte Netzzähler keine Statistik (etwa ein Tasmota-Sensor ohne Einheit), nehmen Bilanz, Ersparnis und Ertrag Einspeisung und Bezug vom Wechselrichter; das Panel weist darauf hin.
 - Ertrag und Ersparnis: Fehlen für einen Zeitraum die Werte des Netzzählers, gilt jetzt die Einspeisung des Wechselrichters. Vorher zählte die Einspeisung dann als 0 und der Eigenverbrauch war zu hoch.
 - Monate vor der ersten Aufzeichnung erscheinen nicht mehr als 0 kWh; ein negativer Monat (Fehler in der Statistik) zählt nicht mehr mit.

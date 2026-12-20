@@ -222,7 +222,9 @@ class Monoton:
 
 
 def anhaengen(
-    alt: Sequence[Mapping[str, Any]], ziel: Sequence[Mapping[str, Any]]
+    alt: Sequence[Mapping[str, Any]],
+    ziel: Sequence[Mapping[str, Any]],
+    ab: float | None = None,
 ) -> list[dict[str, Any]]:
     """Stundenwerte einer älteren Zählerstatistik vor die erste Stunde der neuen setzen.
 
@@ -230,12 +232,18 @@ def anhaengen(
     wird nur, was vor der ersten Stunde von ``ziel`` liegt; die Summen werden so
     verschoben, dass die letzte alte Stunde bei der ersten Summe der neuen Reihe endet.
     Die Stunde des Wechsels zählt dabei nicht (der neue Zähler fängt dort mit 0 an).
+    ``ab`` (Zeitstempel): nur Stunden ab dann, etwa wenn der alte Zähler vorher etwas
+    anderes gemessen hat.
     """
     if not ziel:
         return []
     t0 = ziel[0]["start"]
     s0 = ziel[0].get("sum") or 0.0
-    davor = [r for r in alt if r["start"] < t0 and r.get("sum") is not None]
+    davor = [
+        r
+        for r in alt
+        if r["start"] < t0 and r.get("sum") is not None and (ab is None or r["start"] >= ab)
+    ]
     if not davor:
         return []
     offset = s0 - davor[-1]["sum"]

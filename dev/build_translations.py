@@ -97,6 +97,13 @@ ANHAENGEN_FIELDS: dict[str, tuple[T, T]] = {
     ),
     "ziel": (("Zähler in Solar", "Meter in Solar"), ("Erzeugung oder einer der gewählten Netzzähler.", "Generation or one of the chosen grid meters.")),
 }
+ANHAENGEN_FIELDS["ab"] = (
+    ("Nur Stunden ab", "Only hours from"),
+    (
+        "Leer: alles vor dem Ziel. Sonst nur ab diesem Tag, etwa wenn der Zähler vorher nur einen Teil gemessen hat.",
+        "Empty: everything before the target. Otherwise only from this day, e.g. if the meter measured only a part before.",
+    ),
+)
 REPARIEREN_FIELDS: dict[str, tuple[T, T]] = {
     "statistik": (("Zähler", "Meter"), ("", "")),
     "max_pro_stunde": (

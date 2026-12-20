@@ -10,7 +10,7 @@ Die Optionen nehmen Strompreise und Anschaffungskosten für die Ersparnis auf.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 import logging
 from typing import Any
 
@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
+    DateSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -318,7 +319,13 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             if quelle == ziel:
                 errors["quelle"] = "gleich"
             else:
-                anzahl = await async_anhaengen(self.hass, quelle, ziel)
+                ab = None
+                if user_input.get("ab"):
+                    tag = date.fromisoformat(str(user_input["ab"]))
+                    ab = datetime(
+                        tag.year, tag.month, tag.day, tzinfo=dt_util.get_default_time_zone()
+                    )
+                anzahl = await async_anhaengen(self.hass, quelle, ziel, ab)
                 if anzahl:
                     return self.async_abort(
                         reason="angehaengt",
@@ -339,6 +346,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
                 probatio.Required("ziel", default=default_ziel): SelectSelector(
                     SelectSelectorConfig(options=ziele, mode=SelectSelectorMode.DROPDOWN)
                 ),
+                probatio.Optional("ab"): DateSelector(),
             }
         )
         return self.async_show_form(step_id="anhaengen", data_schema=schema, errors=errors)

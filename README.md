@@ -88,7 +88,7 @@ Gab es davor noch einen anderen Zähler (beim Nutzer `sensor.zp2es006n8c514_insg
 | Schritt | Was passiert |
 |---|---|
 | Auswahl | Quelle: jede Statistik in Energie-Einheiten mit Summe; Ziel: ein Gesamtzähler von Solar |
-| Übernahme | nur Stunden vor der ersten Stunde des Ziels; Einheit wird umgerechnet (Wh → kWh) |
+| Übernahme | nur Stunden vor der ersten Stunde des Ziels, auf Wunsch erst ab einem Tag; Einheit wird umgerechnet (Wh → kWh) |
 | Anschluss | Summen so verschoben, dass die letzte alte Stunde bei der ersten Summe des Ziels endet; die Stunde des Wechsels zählt nicht |
 | danach | im Energie-Dashboard nur noch das Ziel eintragen; die alte Statistik bleibt und lässt sich unter Entwicklerwerkzeuge → Statistik löschen |
 
@@ -226,4 +226,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.3.1. 52 Python-Tests und 24 Node-Tests.
+Version 0.3.1. 53 Python-Tests und 24 Node-Tests.

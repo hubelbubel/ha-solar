@@ -181,3 +181,11 @@ async def test_monate_mit_akku_und_kosten_ohne_pv() -> None:
     assert jan["mit_pv_euro"] == pytest.approx(150 * 0.30 - 100 * 0.08)
     assert jan["akku_euro"] == pytest.approx(45 * 0.30 - 50 * 0.08)
     assert jan["wallbox_kwh"] is None
+
+
+def test_anhaengen_nur_ab_einem_tag() -> None:
+    alt = [{"start": 3600.0 * i, "sum": float(i), "state": 100.0 + i} for i in range(10)]
+    ziel = [{"start": 3600.0 * 10, "sum": 50.0, "state": 0.0}]
+    neu = b.anhaengen(alt, ziel, ab=3600.0 * 6)
+    assert [r["start"] for r in neu] == [3600.0 * i for i in range(6, 10)]
+    assert neu[-1]["sum"] == 50.0
