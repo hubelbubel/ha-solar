@@ -23,7 +23,7 @@ Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro S
 
 1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
 2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
-3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; ältere Zählerstatistik anhängen.
+3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
 
 Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
 
@@ -93,6 +93,18 @@ Gab es davor noch einen anderen Zähler (beim Nutzer `sensor.zp2es006n8c514_insg
 | danach | im Energie-Dashboard nur noch das Ziel eintragen; die alte Statistik bleibt und lässt sich unter Entwicklerwerkzeuge → Statistik löschen |
 
 Zweimal ausführen schadet nicht (beim zweiten Mal liegt nichts mehr davor). Schreibt in die Datenbank: vorher ein Backup.
+
+### Zählerstatistik reparieren
+
+Meldet ein Zähler kurz 0 oder Unsinn, hält Home Assistant das für einen Zählerwechsel und bucht beim Zurückspringen den ganzen Zählerstand noch einmal; im Energie-Dashboard stehen dann Tausende kWh in einem Monat. Dauert der Fehler nur Sekunden, sieht man ihn im Verlauf nicht, weil der nur den Stand am Stundenende zeigt. **Optionen → Zählerstatistik reparieren** sucht solche Stunden in der Summe:
+
+| Fall | Erkannt an | korrigierter Zuwachs der Stunde |
+|---|---|---|
+| Einbruch auf 0, danach Rücksprung | Zuwachs über „Höchstens pro Stunde“ (Standard 20 kWh) | Zählerstand minus letzter glaubwürdiger Stand, wenn 0 bis 20 kWh, sonst 0 |
+| Unsinnswert (z. B. 4 Mrd. kWh) | ebenso | 0 |
+| Summe sinkt | Zuwachs unter 0 | wie oben |
+
+Vor dem Ändern zeigt die Option die Zahl der Stunden, die Menge zu viel und die größten Fälle. Geändert werden die Summen ab jeder gefundenen Stunde (Stunden- und 5-Minuten-Werte), wie bei Entwicklerwerkzeuge → Statistik → Summe anpassen. Die Kurve im Verlauf bleibt. Ein zweiter Lauf findet nichts mehr. Schreibt in die Datenbank: vorher ein Backup.
 
 Erkannt werden die YAML-Sensoren an ihrer unique_id, die Helfer an ihrer Entitäts-ID. Die Werte der neuen Monats- und Jahreszähler rechnet Solar aus der Statistik des Gesamtzählers; ein stehengebliebener Helfer wird dabei richtiggestellt.
 
@@ -199,4 +211,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.2.0. 45 Python-Tests und 21 Node-Tests.
+Version 0.2.1. 48 Python-Tests und 21 Node-Tests.

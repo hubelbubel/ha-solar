@@ -114,3 +114,27 @@ def test_aeltere_statistik_anhaengen() -> None:
     assert neu[0]["state"] == 100
     assert b.anhaengen(alt, []) == []
     assert b.anhaengen([], ziel) == []
+
+
+def test_ausreisser_nach_kurzem_lesefehler() -> None:
+    # Zählerstand kurz 0, später einmal Unsinn; Summen so, wie Home Assistant sie bucht
+    states = [1000.0, 1002.0, 0.0, 1004.0, 1006.0, 4e9, 1008.0, 1010.0]
+    sums = [0.0, 2.0, 2.0, 1006.0, 1008.0, 1008.0 + 4e9 - 1006.0]
+    sums += [sums[-1] + 1008.0, sums[-1] + 1010.0]
+    rows = [
+        {"start": 3600.0 * i, "state": s, "sum": u}
+        for i, (s, u) in enumerate(zip(states, sums, strict=True))
+    ]
+    fehler = b.ausreisser(rows, 20)
+    assert [(f.start, f.korrigiert) for f in fehler] == [
+        (3 * 3600.0, 2.0),
+        (5 * 3600.0, 0.0),
+        (6 * 3600.0, 2.0),
+    ]
+    # nach der Korrektur genau der Zuwachs des Zählers: 1000 → 1010
+    assert sums[-1] + sum(f.korrektur for f in fehler) == pytest.approx(10.0)
+
+
+def test_ausreisser_keine_bei_normalem_verlauf() -> None:
+    rows = [{"start": 3600.0 * i, "state": 50.0 + 3 * i, "sum": 3.0 * i} for i in range(48)]
+    assert b.ausreisser(rows, 20) == []

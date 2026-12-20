@@ -97,6 +97,16 @@ ANHAENGEN_FIELDS: dict[str, tuple[T, T]] = {
     ),
     "ziel": (("Zähler in Solar", "Meter in Solar"), ("", "")),
 }
+REPARIEREN_FIELDS: dict[str, tuple[T, T]] = {
+    "statistik": (("Zähler", "Meter"), ("", "")),
+    "max_pro_stunde": (
+        ("Höchstens pro Stunde", "Maximum per hour"),
+        (
+            "Mehr Zuwachs in einer Stunde gilt als Lesefehler. Etwas über der Spitzenleistung der Anlage wählen (bei 10 kWp etwa 15 kWh).",
+            "More increase within one hour counts as a read error. Choose a bit above the peak power of the system (about 15 kWh for 10 kWp).",
+        ),
+    ),
+}
 OPTION_FIELDS: dict[str, tuple[T, T]] = {
     "anschaffungskosten": (
         ("Anschaffungskosten", "Purchase cost"),
@@ -174,6 +184,7 @@ OPTIONS: dict[str, Any] = {
             "menu_options": {
                 "ersparnis": ("Strompreise und Ersparnis", "Prices and savings"),
                 "anhaengen": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
+                "reparieren": ("Zählerstatistik reparieren", "Repair meter statistics"),
             },
         },
         "anhaengen": {
@@ -183,6 +194,21 @@ OPTIONS: dict[str, Any] = {
                 "Copies the hourly values of an earlier meter in front of the chosen meter and joins the sums without a gap. Afterwards the energy dashboard needs only that one meter. Only hours before the target's first hour are copied; running it twice does no harm. Writes to the database: make a backup first. The old statistics stay and can be deleted under Developer tools → Statistics.",
             ),
             "fields": "anhaengen",
+        },
+        "reparieren": {
+            "title": ("Zählerstatistik reparieren", "Repair meter statistics"),
+            "description": (
+                "Sucht Stunden, in denen die Summe eines Zählers unmöglich springt. Das passiert, wenn ein Zähler kurz 0 oder Unsinn meldet: Home Assistant hält das für einen Zählerwechsel und bucht danach den ganzen Zählerstand noch einmal. Vor dem Ändern zeigt der nächste Schritt, was gefunden wurde.",
+                "Looks for hours in which the sum of a meter jumps impossibly. This happens when a meter briefly reports 0 or garbage: Home Assistant takes it for a meter change and books the whole reading again. The next step shows what was found before anything changes.",
+            ),
+            "fields": "reparieren",
+        },
+        "reparieren_ok": {
+            "title": ("Ausreißer korrigieren?", "Correct outliers?"),
+            "description": (
+                "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen ab diesen Stunden angepasst (Stunden- und 5-Minuten-Werte). Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich.",
+                "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting adjusts the sums from these hours on (hourly and 5-minute values). Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change.",
+            ),
         },
         "ersparnis": {
             "title": ("Ersparnis", "Savings"),
@@ -200,6 +226,10 @@ OPTIONS: dict[str, Any] = {
         ),
         "preis_doppelt": ("Ein Datum steht doppelt.", "A date appears twice."),
         "gleich": ("Quelle und Ziel sind gleich.", "Source and target are the same."),
+        "keine_ausreisser": (
+            "Keine Ausreißer gefunden.",
+            "No outliers found.",
+        ),
         "nichts_davor": (
             "Die Quelle hat keine Stunden vor dem Anfang des Ziels.",
             "The source has no hours before the start of the target.",
@@ -209,6 +239,10 @@ OPTIONS: dict[str, Any] = {
         "angehaengt": (
             "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
             "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
+        ),
+        "repariert": (
+            "{anzahl} Stunden in {statistik} korrigiert. Das Energie-Dashboard zeigt es nach dem Neuladen der Seite.",
+            "{anzahl} hours in {statistik} corrected. The energy dashboard shows it after reloading the page.",
         ),
         "kein_ziel": (
             "Es gibt noch keinen Gesamtzähler in Solar.",
@@ -333,6 +367,7 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
         "sources": FIELDS,
         "options": OPTION_FIELDS,
         "anhaengen": ANHAENGEN_FIELDS,
+        "reparieren": REPARIEREN_FIELDS,
     }[kind]
     data = {k: v[0][lang] for k, v in source.items()}
     desc = {k: v[1][lang] for k, v in source.items() if v[1][lang]}

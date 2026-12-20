@@ -15,7 +15,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .geraet.bilanz import anhaengen
+from .geraet.bilanz import Ausreisser, anhaengen, ausreisser
 
 _ANFANG = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -67,3 +67,29 @@ async def async_anhaengen(hass: HomeAssistant, quelle: str, ziel: str) -> int:
         ],
     )
     return len(neu)
+
+
+async def async_ausreisser(
+    hass: HomeAssistant, statistic_id: str, max_pro_stunde: float
+) -> list[Ausreisser]:
+    """Stunden mit unmöglichem Zuwachs in einer Zählerstatistik (kWh)."""
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        _ANFANG,
+        None,
+        {statistic_id},
+        "hour",
+        {"energy": "kWh"},
+        {"sum", "state"},
+    )
+    return ausreisser(rows.get(statistic_id, []), max_pro_stunde)
+
+
+def reparieren(hass: HomeAssistant, statistic_id: str, liste: list[Ausreisser]) -> None:
+    """Summe ab jeder fehlerhaften Stunde anpassen (Stunden- und 5-Minuten-Werte)."""
+    instance = get_instance(hass)
+    for fehler in liste:
+        instance.async_adjust_statistics(
+            statistic_id, dt_util.utc_from_timestamp(fehler.start), fehler.korrektur, "kWh"
+        )

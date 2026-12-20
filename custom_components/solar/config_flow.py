@@ -10,6 +10,7 @@ Die Optionen nehmen Strompreise und Anschaffungskosten für die Ersparnis auf.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 import logging
 from typing import Any
 
@@ -35,6 +36,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
 )
+from homeassistant.util import dt as dt_util
 from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
@@ -51,6 +53,7 @@ from .const import (
     GRID_KEYS,
     GRID_SUGGESTIONS,
     INVERTER_FIELDS,
+    MAX_PRO_STUNDE,
     OPT_KOSTEN,
     OPT_PREISE,
     OPT_STARTWERT,
@@ -59,8 +62,8 @@ from .const import (
     TIGO_DOMAIN,
 )
 from .geraet.azzurro import STATUS_ADDRESS
-from .geraet.bilanz import parse_preise
-from .statistik import async_anhaengen, async_kandidaten
+from .geraet.bilanz import Ausreisser, parse_preise
+from .statistik import async_anhaengen, async_ausreisser, async_kandidaten, reparieren
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +87,11 @@ def suggestions(hass: HomeAssistant) -> dict[str, str]:
         **{key: eid for key, eid in SUGGESTIONS.items() if hass.states.get(eid) is not None},
         **grid,
     }
+
+
+def _kwh(value: float) -> str:
+    """kWh deutsch mit Tausenderpunkt und einer Nachkommastelle."""
+    return f"{value:,.1f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def _optional(key: str, default: Any) -> probatio.Optional:
@@ -248,10 +256,15 @@ class SolarConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class SolarOptionsFlow(OptionsFlowWithReload):
-    """Strompreise und Anschaffungskosten; ältere Zählerstatistik anhängen."""
+    """Strompreise und Anschaffungskosten; Zählerstatistik anhängen und reparieren."""
+
+    _statistik: str = ""
+    _fehler: list[Ausreisser]
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["ersparnis", "anhaengen"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["ersparnis", "anhaengen", "reparieren"]
+        )
 
     def _ziele(self) -> list[str]:
         """Gesamtzähler, an die sich eine ältere Statistik hängen lässt."""
@@ -302,6 +315,65 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             }
         )
         return self.async_show_form(step_id="anhaengen", data_schema=schema, errors=errors)
+
+    async def async_step_reparieren(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        quellen = await async_kandidaten(self.hass, "")
+        if not quellen:
+            return self.async_abort(reason="kein_ziel")
+        if user_input is not None:
+            self._statistik = str(user_input["statistik"])
+            self._fehler = await async_ausreisser(
+                self.hass, self._statistik, float(user_input["max_pro_stunde"])
+            )
+            if self._fehler:
+                return await self.async_step_reparieren_ok()
+            errors["base"] = "keine_ausreisser"
+        default = next((q for q in quellen if q.endswith("erzeugung_gesamt")), quellen[0])
+        schema = probatio.Schema(
+            {
+                probatio.Required("statistik", default=default): SelectSelector(
+                    SelectSelectorConfig(options=quellen, mode=SelectSelectorMode.DROPDOWN)
+                ),
+                probatio.Required("max_pro_stunde", default=MAX_PRO_STUNDE): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1, max=1000, step=1, unit_of_measurement="kWh",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )  # fmt: skip
+        return self.async_show_form(step_id="reparieren", data_schema=schema, errors=errors)
+
+    async def async_step_reparieren_ok(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        anzahl = str(len(self._fehler))
+        if user_input is not None:
+            reparieren(self.hass, self._statistik, self._fehler)
+            return self.async_abort(
+                reason="repariert",
+                description_placeholders={"anzahl": anzahl, "statistik": self._statistik},
+            )
+        zuviel = sum(f.zuwachs - f.korrigiert for f in self._fehler)
+        tz = dt_util.get_default_time_zone()
+        beispiele = "\n".join(
+            f"- {datetime.fromtimestamp(f.start, tz):%d.%m.%Y %H:00}: "
+            f"{_kwh(f.zuwachs)} → {_kwh(f.korrigiert)} kWh"
+            for f in sorted(self._fehler, key=lambda f: -abs(f.korrektur))[:8]
+        )
+        return self.async_show_form(
+            step_id="reparieren_ok",
+            data_schema=probatio.Schema({}),
+            description_placeholders={
+                "anzahl": anzahl,
+                "statistik": self._statistik,
+                "zuviel": _kwh(zuviel),
+                "beispiele": beispiele,
+            },
+        )
 
     async def async_step_ersparnis(
         self, user_input: dict[str, Any] | None = None

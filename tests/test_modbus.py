@@ -272,3 +272,52 @@ async def test_aeltere_statistik_anhaengen(
         result["flow_id"], {"quelle": alt, "ziel": "sensor.azzurro_erzeugung_gesamt"}
     )
     assert result["errors"] == {"base": "nichts_davor"}
+
+
+async def test_zaehlerstatistik_reparieren(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 18, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    ziel = "sensor.azzurro_erzeugung_gesamt"
+    rows = _hourly(start, 10, 2.0, 14000)
+    # Stunde 4: Zählerstand kurz 0 gelesen, Stunde 5 bucht den ganzen Stand noch einmal
+    rows[4]["state"] = 0.0
+    rows[4]["sum"] = rows[3]["sum"]
+    for r in rows[5:]:
+        r["sum"] += 14000.0
+    async_import_statistics(hass, _meta(ziel), rows)
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+
+    result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "reparieren"}
+    )
+    assert result["step_id"] == "reparieren"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"statistik": ziel, "max_pro_stunde": 20}
+    )
+    assert result["step_id"] == "reparieren_ok"
+    assert result["description_placeholders"]["anzahl"] == "1"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] == "abort"
+    assert result["reason"] == "repariert"
+    await async_wait_recording_done(hass)
+
+    stats = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, start, None, {ziel}, "hour", None, {"sum"}
+    )
+    sums = [r["sum"] for r in stats[ziel]]
+    assert sums[-1] == pytest.approx(20.0)  # 2 kWh je Stunde, nichts doppelt
+
+    # zweiter Lauf findet nichts mehr
+    result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "reparieren"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"statistik": ziel, "max_pro_stunde": 20}
+    )
+    assert result["errors"] == {"base": "keine_ausreisser"}

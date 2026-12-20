@@ -242,3 +242,52 @@ def anhaengen(
         {"start": r["start"], "sum": round(r["sum"] + offset, 3), "state": r.get("state")}
         for r in davor
     ]
+
+
+@dataclass(frozen=True)
+class Ausreisser:
+    """Eine Stunde, deren Summenzuwachs nicht stimmen kann."""
+
+    start: float  # Zeitstempel der Stunde
+    zuwachs: float  # gebuchter Zuwachs (kWh)
+    korrigiert: float  # plausibler Zuwachs (kWh)
+
+    @property
+    def korrektur(self) -> float:
+        """Anpassung der Summe ab dieser Stunde."""
+        return round(self.korrigiert - self.zuwachs, 3)
+
+
+def ausreisser(rows: Sequence[Mapping[str, Any]], max_pro_stunde: float) -> list[Ausreisser]:
+    """Stunden eines Gesamtzählers mit unmöglichem Summenzuwachs finden.
+
+    Kurze Lesefehler (Zählerstand 0 oder Unsinn) wertet Home Assistant als Zählerwechsel
+    und bucht beim Zurückspringen den ganzen Zählerstand als Zuwachs. Unmöglich ist ein
+    Zuwachs unter 0 oder über ``max_pro_stunde``. Solche Stunden bekommen den Zuwachs aus
+    dem Zählerstand seit dem letzten glaubwürdigen Stand, wenn der passt, sonst 0.
+    """
+    out: list[Ausreisser] = []
+    prev_sum: float | None = None
+    stand: float | None = None  # letzter glaubwürdiger Zählerstand
+    for row in rows:
+        summe = row.get("sum")
+        if summe is None:
+            continue
+        state = row.get("state")
+        if prev_sum is None:
+            prev_sum, stand = summe, state
+            continue
+        zuwachs = summe - prev_sum
+        prev_sum = summe
+        aus_stand = None
+        if state is not None and stand is not None and 0 <= state - stand <= max_pro_stunde:
+            aus_stand = state - stand
+        if 0 <= zuwachs <= max_pro_stunde:
+            if state is not None and (stand is None or state >= stand):
+                stand = state
+            continue
+        korrigiert = aus_stand if aus_stand is not None else 0.0
+        if aus_stand is not None:
+            stand = state
+        out.append(Ausreisser(row["start"], round(zuwachs, 3), round(korrigiert, 3)))
+    return out

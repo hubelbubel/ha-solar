@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.2.0"
+VERSION: Final = "0.2.1"
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 # Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
 BILANZ_INTERVAL: Final = timedelta(minutes=5)
@@ -145,3 +145,6 @@ SUGGESTIONS: Final[dict[str, str]] = {
     ENT_EXPORT_ENERGY_TODAY: "sensor.azzurro_netzeinspeisung_heute",
     ENT_EXPORT_ENERGY_TOTAL: "sensor.azzurro_netzeinspeisung_gesamt",
 }
+
+# Statistik reparieren: mehr als so viel kWh in einer Stunde gilt als Lesefehler
+MAX_PRO_STUNDE: Final = 20

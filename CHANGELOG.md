@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.1 – 20.12.2026
+
+- Optionen: „Zählerstatistik reparieren“ findet Stunden, in denen ein kurzer Lesefehler den ganzen Zählerstand doppelt ins Energie-Dashboard gebracht hat, zeigt sie und korrigiert die Summen.
+
 ## 0.2.0 – 19.12.2026
 
 - Neuer Name „Azzurro Solar“.

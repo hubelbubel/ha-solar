@@ -121,7 +121,8 @@
         "title": "Einstellungen",
         "menu_options": {
           "ersparnis": "Strompreise und Ersparnis",
-          "anhaengen": "Ältere Zählerstatistik anhängen"
+          "anhaengen": "Ältere Zählerstatistik anhängen",
+          "reparieren": "Zählerstatistik reparieren"
         }
       },
       "anhaengen": {
@@ -134,6 +135,21 @@
         "data_description": {
           "quelle": "Statistik, deren Stunden übernommen werden."
         }
+      },
+      "reparieren": {
+        "title": "Zählerstatistik reparieren",
+        "description": "Sucht Stunden, in denen die Summe eines Zählers unmöglich springt. Das passiert, wenn ein Zähler kurz 0 oder Unsinn meldet: Home Assistant hält das für einen Zählerwechsel und bucht danach den ganzen Zählerstand noch einmal. Vor dem Ändern zeigt der nächste Schritt, was gefunden wurde.",
+        "data": {
+          "statistik": "Zähler",
+          "max_pro_stunde": "Höchstens pro Stunde"
+        },
+        "data_description": {
+          "max_pro_stunde": "Mehr Zuwachs in einer Stunde gilt als Lesefehler. Etwas über der Spitzenleistung der Anlage wählen (bei 10 kWp etwa 15 kWh)."
+        }
+      },
+      "reparieren_ok": {
+        "title": "Ausreißer korrigieren?",
+        "description": "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen ab diesen Stunden angepasst (Stunden- und 5-Minuten-Werte). Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich."
       },
       "ersparnis": {
         "title": "Ersparnis",
@@ -154,10 +170,12 @@
       "preis_zeile": "Zeile {zeile} ist nicht lesbar. Form: TT.MM.JJJJ Bezugspreis Vergütung (Cent).",
       "preis_doppelt": "Ein Datum steht doppelt.",
       "gleich": "Quelle und Ziel sind gleich.",
+      "keine_ausreisser": "Keine Ausreißer gefunden.",
       "nichts_davor": "Die Quelle hat keine Stunden vor dem Anfang des Ziels."
     },
     "abort": {
       "angehaengt": "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
+      "repariert": "{anzahl} Stunden in {statistik} korrigiert. Das Energie-Dashboard zeigt es nach dem Neuladen der Seite.",
       "kein_ziel": "Es gibt noch keinen Gesamtzähler in Solar."
     }
   },
