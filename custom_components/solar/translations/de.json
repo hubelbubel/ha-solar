@@ -336,6 +336,15 @@
       "autarkie_jahr": {
         "name": "Autarkie Jahr"
       },
+      "verbrauch_heute": {
+        "name": "Verbrauch heute"
+      },
+      "verbrauch_monat": {
+        "name": "Verbrauch Monat"
+      },
+      "verbrauch_jahr": {
+        "name": "Verbrauch Jahr"
+      },
       "ersparnis_heute": {
         "name": "Ersparnis heute"
       },

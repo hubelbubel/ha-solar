@@ -26,6 +26,7 @@ EINSPEISUNG: Final = "einspeisung"
 EIGENVERBRAUCH: Final = "eigenverbrauch"
 QUOTE: Final = "eigenverbrauchsquote"
 AUTARKIE: Final = "autarkie"
+VERBRAUCH: Final = "verbrauch"
 
 
 def period_starts(now: datetime) -> dict[str, datetime]:
@@ -37,18 +38,26 @@ def period_starts(now: datetime) -> dict[str, datetime]:
 def kennzahlen(
     erzeugung: float | None, bezug: float | None, einspeisung: float | None
 ) -> dict[str, float | None]:
-    """Eigenverbrauch (kWh), Eigenverbrauchsquote und Autarkie (%) aus drei Mengen.
+    """Eigenverbrauch, Verbrauch (kWh), Eigenverbrauchsquote und Autarkie (%) aus drei Mengen.
 
     Eigenverbrauch = Erzeugung − Einspeisung (was ins Haus oder in den Akku ging).
-    Quote = Eigenverbrauch ÷ Erzeugung. Autarkie = Eigenverbrauch ÷ (Eigenverbrauch + Bezug).
+    Verbrauch = Eigenverbrauch + Bezug (aller Strom, der ins Haus und in den Akku ging).
+    Quote = Eigenverbrauch ÷ Erzeugung. Autarkie = Eigenverbrauch ÷ Verbrauch.
     """
-    out: dict[str, float | None] = {EIGENVERBRAUCH: None, QUOTE: None, AUTARKIE: None}
+    out: dict[str, float | None] = {
+        EIGENVERBRAUCH: None,
+        QUOTE: None,
+        AUTARKIE: None,
+        VERBRAUCH: None,
+    }
     if erzeugung is None or einspeisung is None:
         return out
     eigen = max(0.0, erzeugung - einspeisung)
     out[EIGENVERBRAUCH] = round(eigen, 3)
     if erzeugung > 0:
         out[QUOTE] = round(min(100.0, eigen / erzeugung * 100), 1)
+    if bezug is not None:
+        out[VERBRAUCH] = round(eigen + bezug, 3)
     if bezug is not None and eigen + bezug > 0:
         out[AUTARKIE] = round(eigen / (eigen + bezug) * 100, 1)
     return out

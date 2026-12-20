@@ -336,6 +336,15 @@
       "autarkie_jahr": {
         "name": "Self-sufficiency year"
       },
+      "verbrauch_heute": {
+        "name": "Consumption today"
+      },
+      "verbrauch_monat": {
+        "name": "Consumption month"
+      },
+      "verbrauch_jahr": {
+        "name": "Consumption year"
+      },
       "ersparnis_heute": {
         "name": "Savings today"
       },

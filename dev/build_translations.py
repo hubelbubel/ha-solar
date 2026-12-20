@@ -308,6 +308,7 @@ _MENGEN: dict[str, T] = {
     "eigenverbrauch": ("Eigenverbrauch", "Self-consumption"),
     "eigenverbrauchsquote": ("Eigenverbrauchsquote", "Self-consumption rate"),
     "autarkie": ("Autarkie", "Self-sufficiency"),
+    "verbrauch": ("Verbrauch", "Consumption"),
 }
 WR: dict[str, T] = {
     "status": ("Statuscode", "Status code"),

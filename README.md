@@ -173,6 +173,7 @@ Aus der Langzeitstatistik der Gesamtzähler, alle 5 Minuten neu abgefragt, dazwi
 | `sensor.solar_eigenverbrauch_*` | Erzeugung − Einspeisung (ins Haus oder in den Akku) | beide | heute, Monat, Jahr |
 | `sensor.solar_eigenverbrauchsquote_*` | Eigenverbrauch ÷ Erzeugung, in % | beide | heute, Monat, Jahr |
 | `sensor.solar_autarkie_*` | Eigenverbrauch ÷ (Eigenverbrauch + Netzbezug), in % | beide | heute, Monat, Jahr |
+| `sensor.solar_verbrauch_*` | Eigenverbrauch + Netzbezug (Haus und Akku) | beide | heute, Monat, Jahr |
 
 ### Ersparnis
 
@@ -226,4 +227,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.3.1. 53 Python-Tests und 24 Node-Tests.
+Version 0.3.2. 53 Python-Tests und 24 Node-Tests.

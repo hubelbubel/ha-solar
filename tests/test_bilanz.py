@@ -60,7 +60,13 @@ def test_abschnitte_an_preiswechseln() -> None:
 
 def test_kennzahlen() -> None:
     k = b.kennzahlen(20.0, 2.0, 5.0)
-    assert k == {"eigenverbrauch": 15.0, "eigenverbrauchsquote": 75.0, "autarkie": 88.2}
+    assert k == {
+        "eigenverbrauch": 15.0,
+        "eigenverbrauchsquote": 75.0,
+        "autarkie": 88.2,
+        "verbrauch": 17.0,
+    }
+    assert b.kennzahlen(20.0, None, 5.0)["verbrauch"] is None
     assert b.kennzahlen(0.0, 3.0, 0.0)["eigenverbrauchsquote"] is None
     assert b.kennzahlen(None, 3.0, 0.0)["eigenverbrauch"] is None
 

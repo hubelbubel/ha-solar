@@ -202,6 +202,11 @@ async def test_bilanz_und_ersparnis_aus_der_statistik(
     assert float(hass.states.get("sensor.solar_eigenverbrauchsquote_monat").state) == 75
     # Autarkie = 1,5 ÷ (1,5 + 0,25)
     assert float(hass.states.get("sensor.solar_autarkie_jahr").state) == pytest.approx(85.7)
+    # Verbrauch = Eigenverbrauch + Bezug
+    eigen = float(hass.states.get("sensor.solar_eigenverbrauch_monat").state)
+    bezug = float(hass.states.get("sensor.solar_netzbezug_monat").state)
+    verbrauch = float(hass.states.get("sensor.solar_verbrauch_monat").state)
+    assert verbrauch == pytest.approx(eigen + bezug)
     # Ersparnis: 666 kWh × 0,30 € + 222 kWh × 0,08 €
     gesamt = hass.states.get("sensor.solar_ersparnis_gesamt")
     assert float(gesamt.state) == pytest.approx(666 * 0.30 + 222 * 0.08, abs=0.01)

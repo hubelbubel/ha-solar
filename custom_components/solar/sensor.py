@@ -40,7 +40,7 @@ def bilanz_keys(coordinator: SolarCoordinator) -> list[str]:
     if erz and einsp:
         mengen += [b.EIGENVERBRAUCH, b.QUOTE]
     if erz and einsp and bezug:
-        mengen.append(b.AUTARKIE)
+        mengen += [b.AUTARKIE, b.VERBRAUCH]
     keys = [f"{m}_{p}" for m in mengen for p in b.PERIODS]
     # „Erzeugung heute“ liefert der Wechselrichter selbst
     return [k for k in keys if k != f"{b.ERZEUGUNG}_{b.HEUTE}"]

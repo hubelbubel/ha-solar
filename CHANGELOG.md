@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.2 – 20.12.2026
+
+- Neu: Verbrauch heute, Monat und Jahr (Eigenverbrauch + Netzbezug). Ersetzt einen Verbrauchszähler-Helfer für den gesamten Stromverbrauch.
+
 ## 0.3.1 – 20.12.2026
 
 - „Ältere Zählerstatistik anhängen“ geht jetzt auch an die gewählten Netzzähler (Bezug und Einspeisung) und kann erst ab einem Tag übernehmen (für Zähler, die vorher etwas anderes gemessen haben).
