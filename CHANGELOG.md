@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.0 – 20.12.2026
+
+- Neuer Reiter „Ertrag“ im Panel: wie viel der Anlage schon abbezahlt ist, voraussichtliches Datum der Amortisation, Kurve der Ersparnis seit Inbetriebnahme mit Prognose und eine Tabelle je Jahr mit Erzeugung, Eigenverbrauch, Einspeisung, Eigenverbrauchsquote, Autarkie und Ersparnis.
+
 ## 0.2.2 – 20.12.2026
 
 - „Zählerstatistik reparieren“ korrigiert jetzt alle Stunden in einem Rutsch und wartet auf die Datenbank. Mehrfaches Ausführen korrigiert nichts mehr doppelt; was frühere Läufe zu viel oder zu wenig angepasst haben, gleicht ein neuer Lauf aus.

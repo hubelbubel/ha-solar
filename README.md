@@ -110,7 +110,7 @@ Erkannt werden die YAML-Sensoren an ihrer unique_id, die Helfer an ihrer Entitä
 
 ## Panel
 
-Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tageswerte und Verläufe folgen ihm, Live-Werte bleiben live. Direkt öffnen: `/solar?tab=history` (auch `jetzt`, `verlauf`, `vergleich`, `auswertung`).
+Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tageswerte und Verläufe folgen ihm, Live-Werte bleiben live. Direkt öffnen: `/solar?tab=history` (auch `jetzt`, `verlauf`, `vergleich`, `auswertung`, `ertrag`).
 
 | Reiter | Inhalt |
 |---|---|
@@ -118,6 +118,9 @@ Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tag
 | Verlauf | Anlage (Wechselrichter gegen Summe der Optimierer, Spannung, Strom) oder einzelne Paneele, 24 h, 48 h, 7 Tage |
 | Vergleich | Wechselrichter und Optimierer je String, Ertrag je Paneel gegen den Median |
 | Auswertung | Befunde der letzten 7 Tage, CSV-Export (4 Tabellen) |
+| Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Tabelle je Jahr (Erzeugung, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
+
+Prognose im Reiter Ertrag: offener Betrag ÷ Ersparnis der letzten 365 Tage, also gleichmäßig zu den heutigen Mengen und Preisen fortgeschrieben; über 60 Jahre gilt als „keine Prognose“. Die Monate rechnet Solar aus der Langzeitstatistik mit den Preisen, die damals galten, und merkt sie sich eine Stunde.
 
 Schwellen der Auswertung (`PV_LIMITS` im Panel, Setzungen dieses Projekts):
 
@@ -211,4 +214,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.2.2. 49 Python-Tests und 21 Node-Tests.
+Version 0.3.0. 49 Python-Tests und 23 Node-Tests.

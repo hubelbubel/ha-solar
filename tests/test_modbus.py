@@ -197,6 +197,17 @@ async def test_bilanz_und_ersparnis_aus_der_statistik(
     assert float(amort.state) == pytest.approx(2.2)
     assert amort.attributes["voraussichtlich_abbezahlt"] is not None
 
+    # Panel „Ertrag“: Monate mit Mengen und Euro, dazu die Prognose
+    ertrag = await modbus_entry.runtime_data.async_ertrag()
+    assert ertrag["kosten"] == 10000
+    assert ertrag["prozent"] == pytest.approx(2.2)
+    assert ertrag["voraussichtlich"] is not None
+    dez = next(m for m in ertrag["monate"] if m["monat"] == "2026-12")
+    assert dez["erzeugung_kwh"] == pytest.approx(888)
+    assert dez["eigenverbrauch_kwh"] == pytest.approx(666)
+    assert dez["bezug_kwh"] == pytest.approx(111)
+    assert dez["euro"] == pytest.approx(666 * 0.30 + 222 * 0.08, abs=0.01)
+
 
 async def test_diagnose_mit_modbus(
     hass: HomeAssistant, modbus_entry: MockConfigEntry, zaehler: None, hass_client: Any

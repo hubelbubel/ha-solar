@@ -291,3 +291,52 @@ def ausreisser(rows: Sequence[Mapping[str, Any]], max_pro_stunde: float) -> list
             stand = state
         out.append(Ausreisser(row["start"], round(zuwachs, 3), round(korrigiert, 3)))
     return out
+
+
+def monate(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Kalendermonate von ``start`` bis ``end``; der erste und letzte angeschnitten."""
+    out: list[tuple[datetime, datetime]] = []
+    s = start
+    while s < end:
+        nxt = (s.replace(day=1) + timedelta(days=32)).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
+        out.append((s, min(nxt, end)))
+        s = nxt
+    return out
+
+
+async def ersparnis_je_monat(
+    preise: list[Preis],
+    end: datetime,
+    change: Change,
+    *,
+    erzeugung: str,
+    einspeisung: list[str],
+    bezug: str | None = None,
+) -> list[dict[str, Any]]:
+    """Ersparnis und Mengen je Monat seit dem ersten Preis; Monate ohne Statistik fehlen."""
+    if not preise:
+        return []
+    erster = preise[0].ab
+    start = datetime(erster.year, erster.month, erster.day, tzinfo=end.tzinfo)
+    out: list[dict[str, Any]] = []
+    for s, e in monate(start, end):
+        euro, details = await ersparnis_im_zeitraum(
+            preise, s, e, change, erzeugung=erzeugung, einspeisung=einspeisung
+        )
+        if not details:
+            continue
+        zeile: dict[str, Any] = {
+            "monat": f"{s.year:04d}-{s.month:02d}",
+            "euro": euro,
+            "erzeugung_kwh": round(sum(float(d["erzeugung_kwh"]) for d in details), 1),
+            "einspeisung_kwh": round(sum(float(d["einspeisung_kwh"]) for d in details), 1),
+            "eigenverbrauch_kwh": round(sum(float(d["eigenverbrauch_kwh"]) for d in details), 1),
+            "bezug_kwh": None,
+        }
+        if bezug:
+            wert = await change(bezug, s, e)
+            zeile["bezug_kwh"] = None if wert is None else round(max(wert, 0.0), 1)
+        out.append(zeile)
+    return out

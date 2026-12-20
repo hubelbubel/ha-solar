@@ -893,13 +893,14 @@ const HA_BRIDGE = `
 }
 `;
 
-export const TABS = [["now", "Jetzt"], ["history", "Verlauf"], ["compare", "Vergleich"], ["analysis", "Auswertung"]];
+export const TABS = [["now", "Jetzt"], ["history", "Verlauf"], ["compare", "Vergleich"], ["analysis", "Auswertung"], ["money", "Ertrag"]];
 
 const NAV_ICON = {
   now: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   history: '<path d="M4 19h16"/><path d="M4 15l4.5-5 3.5 3 6-7"/>',
   compare: '<rect x="3.5" y="5" width="7" height="14" rx="1.5"/><rect x="13.5" y="9" width="7" height="10" rx="1.5"/>',
   analysis: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
+  money: '<circle cx="12" cy="12" r="8.5"/><path d="M15 8.8a3.6 3.6 0 1 0 0 6.4M7.5 11h5M7.5 13.2h5"/>',
 };
 
 /** Linien-Icon eines Reiters (24×24, Strichstärke wie in Portier und Dimplex). */
@@ -911,9 +912,79 @@ export function navIcon(id) {
 export function tabFromQuery(search) {
   const raw = new URLSearchParams(search || "").get("tab");
   if (!raw) return null;
-  const alias = { jetzt: "now", verlauf: "history", vergleich: "compare", auswertung: "analysis" };
+  const alias = { jetzt: "now", verlauf: "history", vergleich: "compare", auswertung: "analysis", ertrag: "money" };
   const key = alias[raw.toLowerCase()] ?? raw.toLowerCase();
   return TABS.some(([k]) => k === key) ? key : null;
+}
+
+/* ---------------------------------------------------------------- Ertrag */
+
+const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
+/** Betrag in Euro, deutsch; ab 1.000 € ohne Cent. */
+export function fmtEuro(v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "–";
+  const digits = Math.abs(v) >= 1000 ? 0 : 2;
+  return `${v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`;
+}
+
+/** "2033-05-14" oder "2033-05" → "Mai 2033". */
+export function fmtMonat(iso) {
+  const [y, mo] = String(iso || "").split("-").map(Number);
+  return y && mo ? `${MONATE[mo - 1]} ${y}` : "–";
+}
+
+/** Abstand bis zu einem Tag in Jahren und Monaten: "in 6 Jahren und 5 Monaten". */
+export function bisText(iso, now) {
+  if (!iso) return "";
+  const [y, mo] = iso.split("-").map(Number);
+  const d = new Date(now);
+  let months = (y - d.getFullYear()) * 12 + (mo - 1 - d.getMonth());
+  if (months <= 0) return "in diesem Monat";
+  const jahre = Math.floor(months / 12);
+  months %= 12;
+  const parts = [];
+  if (jahre) parts.push(jahre === 1 ? "1 Jahr" : `${jahre} Jahren`);
+  if (months) parts.push(months === 1 ? "1 Monat" : `${months} Monaten`);
+  return `in ${parts.join(" und ").replace(/^1 Jahr$/, "einem Jahr")}`;
+}
+
+/** Ersparnis je Monat aufaddiert, beginnend beim Startwert: [{ monat, euro, kum }]. */
+export function ertragKurve(monate, startwert = 0) {
+  let kum = startwert || 0;
+  return (monate || []).map((m) => {
+    kum += m.euro || 0;
+    return { monat: m.monat, euro: m.euro || 0, kum: Math.round(kum * 100) / 100 };
+  });
+}
+
+/** Summen je Jahr mit Eigenverbrauchsquote und Autarkie (%); Autarkie nur, wenn jeder Monat einen Bezug hat. */
+export function ertragJahre(monate) {
+  const jahre = new Map();
+  for (const m of monate || []) {
+    const jahr = m.monat.slice(0, 4);
+    const j = jahre.get(jahr) ?? { jahr, monate: 0, euro: 0, erzeugung: 0, eigen: 0, einspeisung: 0, bezug: 0, bezugVoll: true };
+    j.monate += 1;
+    j.euro += m.euro || 0;
+    j.erzeugung += m.erzeugung_kwh || 0;
+    j.eigen += m.eigenverbrauch_kwh || 0;
+    j.einspeisung += m.einspeisung_kwh || 0;
+    if (m.bezug_kwh === null || m.bezug_kwh === undefined) j.bezugVoll = false;
+    else j.bezug += m.bezug_kwh;
+    jahre.set(jahr, j);
+  }
+  return [...jahre.values()].map((j) => ({
+    jahr: j.jahr, monate: j.monate, euro: Math.round(j.euro * 100) / 100,
+    erzeugung: Math.round(j.erzeugung), eigen: Math.round(j.eigen), einspeisung: Math.round(j.einspeisung),
+    quote: j.erzeugung > 0 ? Math.round((j.eigen / j.erzeugung) * 1000) / 10 : null,
+    autarkie: j.bezugVoll && j.eigen + j.bezug > 0 ? Math.round((j.eigen / (j.eigen + j.bezug)) * 1000) / 10 : null,
+  }));
+}
+
+/** Monatsindex (Jahr × 12 + Monat − 1) aus "2026-12" oder "2026-12-20". */
+export function monatIndex(iso) {
+  const [y, mo] = String(iso).split("-").map(Number);
+  return y * 12 + mo - 1;
 }
 
 const STYLE = `
@@ -1041,6 +1112,22 @@ button.info[aria-expanded="true"] { background: var(--ds-gold); border-color: va
 .tip .line b { margin-left: auto; padding-left: 14px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .tip .line span { color: var(--ink-2); }
 .empty { padding: 20px 0; color: var(--ink-2); }
+.meter { height: 12px; margin: 10px 0 16px; border-radius: var(--ds-pill); background: var(--surface-2); overflow: hidden; }
+.meter > i { display: block; height: 100%; border-radius: inherit; background: var(--ds-gold); }
+.money-plot svg { display: block; width: 100%; overflow: visible; }
+.money-plot .grid { stroke: var(--rule); stroke-width: 1; }
+.money-plot .tick { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.money-plot .kum { fill: none; stroke: var(--c-pv); stroke-width: 2.2; stroke-linejoin: round; }
+.money-plot .area { fill: color-mix(in srgb, var(--c-pv) 18%, transparent); }
+.money-plot .ziel { stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.money-plot .prog { fill: none; stroke: var(--c-pv); stroke-width: 1.8; stroke-dasharray: 6 5; }
+.money-plot .label { fill: var(--ink-2); font-size: 12px; }
+.money-plot .dot { fill: var(--c-pv); }
+.years { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+.years th, .years td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.years th:first-child, .years td:first-child { text-align: left; }
+.years th { color: var(--ink-2); font-weight: 600; font-size: 12px; }
+.years-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 10px 8px 0; text-align: right; border-top: 1px solid var(--rule); white-space: nowrap; }
 th { color: var(--ink-2); font-weight: 400; border-top: 0; }
@@ -1295,7 +1382,7 @@ class SolarPanel extends HTMLElement {
     root.append(
       h("style", {}, STYLE),
       h("header", { class: "bar" }, this._menu, h("h1", {}, "Solar"), daypick, gear),
-      $.panes.now, $.panes.history, $.panes.compare, $.panes.analysis,
+      $.panes.now, $.panes.history, $.panes.compare, $.panes.analysis, $.panes.money,
       tablist,
       this._buildExportDialog(),
     );
@@ -1434,6 +1521,7 @@ class SolarPanel extends HTMLElement {
     if (this._tab === "now") this._drawPvDay();
     if (this._tab === "history") this._drawPv();
     if (this._tab === "analysis") this._renderPvFindings();
+    if (this._tab === "money") this._loadErtrag();
     window.scrollTo?.({ top: 0 });
   }
 
@@ -1749,6 +1837,7 @@ class SolarPanel extends HTMLElement {
         ($.vRankSec = h("section", { class: "by-day", hidden: true }, $.vRankHead, $.vRank)),
         ($.vCmpEmpty = h("section", { hidden: true }, h("p", { class: "empty" },
           "Für den Vergleich braucht es die Tigo-Optimierer (Integration tigo_rs485) und für die Spalten des Wechselrichters seine Sensoren.")))),
+      money: h("main", { hidden: true }, $.mBody = h("div", {}, h("p", { class: "empty" }, "Wird geladen."))),
       analysis: h("main", { hidden: true },
         ($.vFindSec = h("section", {}, h("h2", {}, "Die letzten 7 Tage"), $.vFind)),
         h("section", {}, h("h2", {}, "Export"),
@@ -2748,6 +2837,139 @@ class SolarPanel extends HTMLElement {
     this.$.vFind.replaceChildren(...(list
       ? this._findingsNodes(list, "Grundlage: die letzten 7 Tage aus den Stundenwerten der Statistik von Home Assistant. Median: der mittlere Wert der Paneele im selben String. Die Schwellen stehen in der Anleitung.")
       : [h("p", { class: "empty" }, "Die Auswertung wird geladen.")]));
+  }
+
+  /* ---------------------------------------------------------------- Ertrag */
+
+  async _loadErtrag() {
+    if (!this._hass?.callWS || this._ertragBusy) return;
+    if (this._ertrag && Date.now() - this._ertragAt < 300e3) return this._renderErtrag();
+    this._ertragBusy = true;
+    try {
+      this._ertrag = await this._hass.callWS({ type: `${DOMAIN}/ertrag` });
+      this._ertragAt = Date.now();
+    } catch (err) {
+      this.$.mBody.replaceChildren(h("p", { class: "note error" }, `Ertrag nicht geladen: ${err?.message || err}`));
+      return;
+    } finally {
+      this._ertragBusy = false;
+    }
+    this._renderErtrag();
+  }
+
+  _renderErtrag() {
+    const e = this._ertrag;
+    const href = `/config/integrations/integration/${DOMAIN}`;
+    const nav = (ev) => {
+      ev.preventDefault();
+      history.pushState(null, "", href);
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    };
+    if (!e) return;
+    if (!e.preise) {
+      this.$.mBody.replaceChildren(h("section", {}, h("h2", {}, "Ertrag"),
+        h("p", { class: "reason" }, "Für Ersparnis und Amortisation fehlen die Strompreise. "),
+        h("p", { class: "note" }, "Einstellungen → Azzurro Solar → Konfigurieren → „Strompreise und Ersparnis“. ", h("a", { href, onclick: nav }, "Öffnen"))));
+      return;
+    }
+    const now = Date.now();
+    const kurve = ertragKurve(e.monate, e.startwert);
+    const nodes = [];
+
+    // Amortisation
+    const am = h("section", {});
+    if (e.kosten > 0) {
+      const p = Math.max(0, Math.min(100, e.prozent ?? 0));
+      const fertig = (e.rest ?? 1) <= 0;
+      am.append(
+        h("h2", {}, "Amortisation"),
+        h("p", { class: "headline" }, fertig ? "Abbezahlt" : h("span", {}, h("em", {}, `${(e.prozent ?? 0).toLocaleString("de-DE", { maximumFractionDigits: 1 })} %`), " abbezahlt")),
+        h("div", { class: "meter", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(p) }, h("i", { style: `width:${p}%` })),
+        h("dl", { class: "facts" },
+          h("div", {}, h("dt", {}, "Erspart"), h("dd", {}, fmtEuro(e.gesamt))),
+          h("div", {}, h("dt", {}, "Anschaffung"), h("dd", {}, fmtEuro(e.kosten))),
+          h("div", {}, h("dt", {}, "Noch offen"), h("dd", {}, fmtEuro(e.rest))),
+          h("div", {}, h("dt", {}, "Voraussichtlich abbezahlt"),
+            h("dd", {}, fertig ? "erreicht" : e.voraussichtlich ? fmtMonat(e.voraussichtlich) : "–",
+              h("small", {}, fertig ? "" : e.voraussichtlich ? bisText(e.voraussichtlich, now) : "noch kein volles Jahr Ersparnis")))),
+        h("p", { class: "foot" }, `Prognose: Ersparnis der letzten 365 Tage (${fmtEuro(e.letzte_365)}) gleichmäßig fortgeschrieben, zu den heutigen Preisen. Steigt der Strompreis, geht es schneller.`));
+    } else {
+      am.append(h("h2", {}, "Amortisation"),
+        h("p", { class: "note" }, "Anschaffungskosten fehlen: Einstellungen → Azzurro Solar → Konfigurieren → „Strompreise und Ersparnis“. ", h("a", { href, onclick: nav }, "Öffnen")));
+    }
+    nodes.push(am);
+
+    // Verlauf der Ersparnis mit Prognose
+    if (kurve.length) {
+      nodes.push(h("section", {}, h("h2", {}, "Ersparnis seit Inbetriebnahme"), this._ertragPlot(kurve, e, now)));
+    }
+
+    // Kennzahlen
+    nodes.push(h("section", {}, h("h2", {}, "Ersparnis"),
+      h("dl", { class: "facts" },
+        h("div", {}, h("dt", {}, "Heute"), h("dd", {}, fmtEuro(e.heute))),
+        h("div", {}, h("dt", {}, "Dieses Jahr"), h("dd", {}, fmtEuro(e.jahr))),
+        h("div", {}, h("dt", {}, "Letzte 365 Tage"), h("dd", {}, fmtEuro(e.letzte_365))),
+        h("div", {}, h("dt", {}, "Preis jetzt"),
+          h("dd", {}, e.preis ? `${(e.preis.bezug * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} ct` : "–",
+            h("small", {}, e.preis ? `Bezug, Vergütung ${(e.preis.verguetung * 100).toLocaleString("de-DE", { maximumFractionDigits: 2 })} ct` : ""))))));
+
+    // Jahre
+    const jahre = ertragJahre(e.monate);
+    if (jahre.length) {
+      const num = (v, unit = "") => (v === null || v === undefined ? "–" : `${v.toLocaleString("de-DE")}${unit}`);
+      nodes.push(h("section", {}, h("h2", {}, "Je Jahr"),
+        h("div", { class: "years-wrap" }, h("table", { class: "years" },
+          h("thead", {}, h("tr", {}, ["Jahr", "Erzeugung", "Eigenverbr.", "Einspeisung", "Quote", "Autarkie", "Ersparnis"].map((t) => h("th", {}, t)))),
+          h("tbody", {}, jahre.slice().reverse().map((j) => h("tr", {},
+            h("td", {}, j.monate < 12 ? `${j.jahr}*` : j.jahr),
+            h("td", {}, num(j.erzeugung, " kWh")), h("td", {}, num(j.eigen, " kWh")), h("td", {}, num(j.einspeisung, " kWh")),
+            h("td", {}, num(j.quote, " %")), h("td", {}, num(j.autarkie, " %")), h("td", {}, fmtEuro(j.euro))))))),
+        h("p", { class: "foot" }, "* Jahr nicht vollständig erfasst. Quote: Anteil der Erzeugung, der im Haus oder im Akku blieb. Autarkie: Anteil des Verbrauchs, der aus der Anlage kam.")));
+    }
+    this.$.mBody.replaceChildren(...nodes);
+  }
+
+  _ertragPlot(kurve, e, now) {
+    // Breite wie der Platz, damit die Schrift auf dem Handy nicht schrumpft
+    const W = Math.max(300, Math.min(1000, (this.$.mBody.clientWidth || 640) - 44)), H = 230, L = 58, R = 12, T = 12, B = 26;
+    const i0 = monatIndex(kurve[0].monat);
+    const iNow = monatIndex(kurve[kurve.length - 1].monat);
+    const zielIdx = e.kosten > 0 && e.voraussichtlich && (e.rest ?? 0) > 0 ? Math.min(monatIndex(e.voraussichtlich), iNow + 12 * 30) : null;
+    const i1 = Math.max(iNow + 1, zielIdx ?? 0, i0 + 12);
+    const yMax = Math.max(e.kosten || 0, kurve[kurve.length - 1].kum, 1) * 1.08;
+    const x = (i) => L + ((i - i0) / (i1 - i0)) * (W - L - R);
+    const y = (v) => T + (1 - v / yMax) * (H - T - B);
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Aufaddierte Ersparnis je Monat mit Prognose" });
+    for (const v of niceTicks(0, yMax, 4)) {
+      svg.append(s("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+        s("text", { class: "tick", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, `${v.toLocaleString("de-DE")} €`));
+    }
+    const jahre = Math.ceil((i1 - i0) / 12);
+    const perYear = (W - L - R) / Math.max(1, jahre);
+    const stepJ = perYear >= 44 ? 1 : perYear >= 22 ? 2 : perYear >= 11 ? 4 : 8;
+    for (let yr = Math.ceil(i0 / 12); yr * 12 <= i1; yr += 1) {
+      if (yr % stepJ) continue;
+      svg.append(s("text", { class: "tick", x: x(yr * 12), y: H - 6, "text-anchor": "middle" }, String(yr)));
+    }
+    // Kurve: Stand jeweils am Monatsende
+    const pts = [[x(i0), y(e.startwert || 0)], ...kurve.map((k) => [x(monatIndex(k.monat) + 1), y(k.kum)])];
+    const d = pts.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
+    svg.append(s("path", { class: "area", d: `${d}L${pts[pts.length - 1][0].toFixed(1)},${y(0)}L${pts[0][0].toFixed(1)},${y(0)}Z` }),
+      s("path", { class: "kum", d }));
+    const [lx, ly] = pts[pts.length - 1];
+    if (e.kosten > 0) {
+      svg.append(s("line", { class: "ziel", x1: L, x2: W - R, y1: y(e.kosten), y2: y(e.kosten) }),
+        s("text", { class: "label", x: L + 6, y: y(e.kosten) - 6 }, `Anschaffung ${fmtEuro(e.kosten)}`));
+      if (zielIdx !== null) {
+        svg.append(s("path", { class: "prog", d: `M${lx.toFixed(1)},${ly.toFixed(1)}L${x(zielIdx + 0.5).toFixed(1)},${y(e.kosten).toFixed(1)}` }),
+          s("circle", { class: "dot", cx: x(zielIdx + 0.5), cy: y(e.kosten), r: 4 }),
+          s("text", { class: "label", x: Math.min(x(zielIdx + 0.5), W - R), y: y(e.kosten) + 16, "text-anchor": "end" }, fmtMonat(e.voraussichtlich)));
+      }
+    }
+    svg.append(s("circle", { class: "dot", cx: lx, cy: ly, r: 4 }));
+    return h("div", { class: "money-plot" }, svg,
+      h("p", { class: "foot" }, "Linie: Ersparnis aufaddiert, je Monat mit den Preisen, die damals galten. Gestrichelt: Prognose bis zur Amortisation."));
   }
 
   /* ---------------------------------------------------------- PV-Export */

@@ -293,11 +293,11 @@ test("tabFromQuery: Reiter aus der Adresse, auch mit deutschem Namen", () => {
   assert.equal(m.tabFromQuery(""), null);
 });
 
-test("Reiterleiste: vier Reiter, jeder mit eigenem Symbol", () => {
-  assert.deepEqual(m.TABS.map(([key]) => key), ["now", "history", "compare", "analysis"]);
+test("Reiterleiste: fünf Reiter, jeder mit eigenem Symbol", () => {
+  assert.deepEqual(m.TABS.map(([key]) => key), ["now", "history", "compare", "analysis", "money"]);
   const icons = m.TABS.map(([key]) => m.navIcon(key));
   assert.ok(icons.every((svg) => svg.startsWith("<svg")));
-  assert.equal(new Set(icons).size, 4);
+  assert.equal(new Set(icons).size, 5);
 });
 
 test("shiftDay und dayNav: Tage über die Zeitumstellung, Grenzen heute und erster Tag", () => {
@@ -311,4 +311,30 @@ test("shiftDay und dayNav: Tage über die Zeitumstellung, Grenzen heute und erst
   const first = m.dayNav(at("2026-11-18T00:00:00+01:00"), at("2026-11-18T00:00:00+01:00"), now);
   assert.equal(first.prev, false);
   assert.equal(first.next, true);
+});
+
+test("Ertrag: Euro, Monat und Abstand deutsch", () => {
+  assert.equal(m.fmtEuro(1234.5), "1.235 €");
+  assert.equal(m.fmtEuro(12.3), "12,30 €");
+  assert.equal(m.fmtMonat("2033-05-14"), "Mai 2033");
+  const now = new Date("2026-12-20T09:00:00+01:00").getTime();
+  assert.equal(m.bisText("2033-05-14", now), "in 6 Jahren und 5 Monaten");
+  assert.equal(m.bisText("2027-12-01", now), "in einem Jahr");
+  assert.equal(m.bisText("2027-01-01", now), "in 1 Monat");
+});
+
+test("Ertrag: Kurve ab Startwert und Summen je Jahr", () => {
+  const monate = [
+    { monat: "2025-11", euro: 10, erzeugung_kwh: 100, eigenverbrauch_kwh: 60, einspeisung_kwh: 40, bezug_kwh: 140 },
+    { monat: "2025-12", euro: 5, erzeugung_kwh: 50, eigenverbrauch_kwh: 30, einspeisung_kwh: 20, bezug_kwh: 170 },
+    { monat: "2026-01", euro: 7.5, erzeugung_kwh: 70, eigenverbrauch_kwh: 50, einspeisung_kwh: 20, bezug_kwh: null },
+  ];
+  assert.deepEqual(m.ertragKurve(monate, 100).map((k) => k.kum), [110, 115, 122.5]);
+  const [j25, j26] = m.ertragJahre(monate);
+  assert.equal(j25.erzeugung, 150);
+  assert.equal(j25.quote, 60);
+  assert.equal(j25.autarkie, 22.5); // 90 ÷ (90 + 310)
+  assert.equal(j26.autarkie, null); // Bezug fehlt
+  assert.equal(m.monatIndex("2026-01") - m.monatIndex("2025-11"), 2);
+  assert.equal(m.tabFromQuery("?tab=ertrag"), "money");
 });

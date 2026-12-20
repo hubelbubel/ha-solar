@@ -23,6 +23,20 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_config)
     websocket_api.async_register_command(hass, ws_layout)
     websocket_api.async_register_command(hass, ws_set_grid)
+    websocket_api.async_register_command(hass, ws_ertrag)
+
+
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/ertrag"})
+@websocket_api.async_response
+async def ws_ertrag(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Amortisation, Prognose und Ersparnis je Monat."""
+    coordinator = _coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Solar ist nicht geladen.")
+        return
+    connection.send_result(msg["id"], await coordinator.async_ertrag())
 
 
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/config"})

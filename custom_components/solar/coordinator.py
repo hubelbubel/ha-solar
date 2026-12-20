@@ -51,6 +51,7 @@ type SolarConfigEntry = ConfigEntry[SolarCoordinator]
 _GAP = ("", "unknown", "unavailable", "none")
 
 # Mengen der Bilanz; die Einspeisung des Wechselrichters ist nur Ersatz für die Ersparnis
+ERTRAG_CACHE = timedelta(hours=1)
 QUELLEN = (b.ERZEUGUNG, b.NETZBEZUG, b.EINSPEISUNG)
 EINSPEISUNG_WR = "einspeisung_wr"
 
@@ -110,6 +111,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self._basis: dict[tuple[str, str], float | None] = {}
         self._basis_total: dict[str, float | None] = {}
         self._ersparnis: b.Ersparnis | None = None
+        self._ertrag: tuple[datetime, tuple[Any, ...], list[dict[str, Any]]] | None = None
 
     @property
     def conf(self) -> dict[str, Any]:
@@ -298,6 +300,54 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             kosten=float(conf.get(OPT_KOSTEN) or 0),
             details=details,
         )
+
+    async def async_ertrag(self) -> dict[str, Any]:
+        """Für das Panel: Amortisation, Prognose und Ersparnis je Monat (1 Stunde gemerkt)."""
+        now = dt_util.now()
+        sources = self.sources()
+        preise = self.preise
+        erzeugung = sources.get(b.ERZEUGUNG)
+        conf = self.conf
+        einspeisung = [s for s in (sources.get(b.EINSPEISUNG), sources.get(EINSPEISUNG_WR)) if s]
+        key = (tuple(preise), erzeugung, tuple(einspeisung), sources.get(b.NETZBEZUG))
+        if self._ertrag and self._ertrag[1] == key and now - self._ertrag[0] < ERTRAG_CACHE:
+            monate = self._ertrag[2]
+        elif erzeugung and preise:
+            monate = await b.ersparnis_je_monat(
+                preise,
+                now,
+                self._change,
+                erzeugung=erzeugung,
+                einspeisung=einspeisung,
+                bezug=sources.get(b.NETZBEZUG),
+            )
+            self._ertrag = (now, key, monate)
+        else:
+            monate = []
+        ersparnis = self._ersparnis
+        datum = ersparnis.voraussichtlich(now.date()) if ersparnis else None
+        return {
+            "preise": bool(preise),
+            "kosten": float(conf.get(OPT_KOSTEN) or 0),
+            "startwert": float(conf.get(OPT_STARTWERT) or 0),
+            "gesamt": ersparnis.gesamt if ersparnis else None,
+            "heute": ersparnis.heute if ersparnis else None,
+            "jahr": ersparnis.jahr if ersparnis else None,
+            "letzte_365": ersparnis.letzte_365 if ersparnis else None,
+            "prozent": ersparnis.amortisation if ersparnis else None,
+            "rest": ersparnis.rest if ersparnis else None,
+            "voraussichtlich": datum.isoformat() if datum else None,
+            "preis": (
+                {
+                    "bezug": preise[-1].bezug,
+                    "verguetung": preise[-1].verguetung,
+                    "ab": preise[-1].ab.isoformat(),
+                }
+                if preise
+                else None
+            ),
+            "monate": monate,
+        }
 
     def _bilanz(self) -> dict[str, float | None]:
         """Mengen und Kennzahlen je Zeitraum: Statistik + Zuwachs seit der letzten Abfrage."""
