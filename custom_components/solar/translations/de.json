@@ -134,7 +134,8 @@
           "ziel": "Zähler in Solar"
         },
         "data_description": {
-          "quelle": "Statistik, deren Stunden übernommen werden."
+          "quelle": "Statistik, deren Stunden übernommen werden.",
+          "ziel": "Erzeugung oder einer der gewählten Netzzähler."
         }
       },
       "reparieren": {

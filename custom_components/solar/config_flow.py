@@ -48,6 +48,8 @@ from .const import (
     DEFAULT_UNIT_ID,
     DOMAIN,
     ENERGY_HUB_DOMAIN,
+    ENT_GRID_EXPORT,
+    ENT_GRID_IMPORT,
     ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
     GRID_KEYS,
@@ -291,7 +293,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
         )
 
     def _ziele(self) -> list[str]:
-        """Gesamtzähler, an die sich eine ältere Statistik hängen lässt."""
+        """Gesamtzähler, an die sich eine ältere Statistik hängen lässt (auch die Netzzähler)."""
         registry = er.async_get(self.hass)
         own = sorted(
             ent.entity_id
@@ -300,7 +302,8 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             and not ent.entity_id.startswith("sensor.solar_ersparnis")
         )  # fmt: skip
         conf = {**self.config_entry.data, **self.config_entry.options}
-        extra = [str(conf[k]) for k in (ENT_PV_ENERGY_TOTAL,) if conf.get(k)]
+        keys = (ENT_PV_ENERGY_TOTAL, ENT_GRID_IMPORT, ENT_GRID_EXPORT)
+        extra = [str(conf[k]) for k in keys if conf.get(k)]
         return list(dict.fromkeys([*own, *extra]))
 
     async def async_step_anhaengen(

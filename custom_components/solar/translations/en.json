@@ -134,7 +134,8 @@
           "ziel": "Meter in Solar"
         },
         "data_description": {
-          "quelle": "Statistics whose hours are copied."
+          "quelle": "Statistics whose hours are copied.",
+          "ziel": "Generation or one of the chosen grid meters."
         }
       },
       "reparieren": {

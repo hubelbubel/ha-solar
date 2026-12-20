@@ -95,7 +95,7 @@ ANHAENGEN_FIELDS: dict[str, tuple[T, T]] = {
         ("Älterer Zähler", "Older meter"),
         ("Statistik, deren Stunden übernommen werden.", "Statistics whose hours are copied."),
     ),
-    "ziel": (("Zähler in Solar", "Meter in Solar"), ("", "")),
+    "ziel": (("Zähler in Solar", "Meter in Solar"), ("Erzeugung oder einer der gewählten Netzzähler.", "Generation or one of the chosen grid meters.")),
 }
 REPARIEREN_FIELDS: dict[str, tuple[T, T]] = {
     "statistik": (("Zähler", "Meter"), ("", "")),
