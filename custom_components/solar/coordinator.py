@@ -32,6 +32,7 @@ from .const import (
     ENT_EXPORT_ENERGY_TOTAL,
     ENT_GRID_EXPORT,
     ENT_GRID_IMPORT,
+    ENT_IMPORT_ENERGY_TOTAL,
     ENT_INV_STATUS,
     ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
@@ -63,6 +64,8 @@ _GAP = ("", "unknown", "unavailable", "none")
 ERTRAG_CACHE = timedelta(hours=1)
 QUELLEN = (b.ERZEUGUNG, b.NETZBEZUG, b.EINSPEISUNG)
 EINSPEISUNG_WR = "einspeisung_wr"
+BEZUG_WR = "bezug_wr"
+ERSATZ = {b.EINSPEISUNG: EINSPEISUNG_WR, b.NETZBEZUG: BEZUG_WR}
 
 
 def azzurro_unique_id(entry_id: str, key: str) -> str:
@@ -120,6 +123,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self._basis: dict[tuple[str, str], float | None] = {}
         self._basis_total: dict[str, float | None] = {}
         self._ersparnis: b.Ersparnis | None = None
+        self.ersatz: dict[str, str] = {}
         self._ertrag: tuple[datetime, Any, list[dict[str, Any]], dict[str, Any]] | None = None
 
     @property
@@ -156,7 +160,18 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         return er.async_get(self.hass).async_get_entity_id("sensor", DOMAIN, unique_id)
 
     def sources(self) -> dict[str, str]:
-        """Statistik-IDs der Gesamtzähler für die Bilanz."""
+        """Statistik-IDs der Gesamtzähler für die Bilanz.
+
+        Hat ein gewählter Netzzähler keine Statistik (etwa ein Sensor ohne Einheit), gilt
+        der Zähler des Wechselrichters (``self.ersatz``, alle 5 Minuten geprüft).
+        """
+        out = self._sources_gewaehlt()
+        for quelle, ersatz in self.ersatz.items():
+            out[quelle] = ersatz
+        return out
+
+    def _sources_gewaehlt(self) -> dict[str, str]:
+        """Statistik-IDs wie gewählt, ohne Ersatz."""
         conf = self.conf
         entry_id = self.config_entry.entry_id
         out: dict[str, str | None] = {
@@ -164,11 +179,13 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             b.NETZBEZUG: conf.get(ENT_GRID_IMPORT),
             b.EINSPEISUNG: conf.get(ENT_GRID_EXPORT),
             EINSPEISUNG_WR: conf.get(ENT_EXPORT_ENERGY_TOTAL),
+            BEZUG_WR: conf.get(ENT_IMPORT_ENERGY_TOTAL),
         }
         if self.modbus:
             for quelle, key in (
                 (b.ERZEUGUNG, "erzeugung_gesamt"),
                 (EINSPEISUNG_WR, "netzeinspeisung_gesamt"),
+                (BEZUG_WR, "netzbezug_gesamt"),
             ):
                 if own := self.own_entity_id(azzurro_unique_id(entry_id, key)):
                     out[quelle] = own
@@ -283,6 +300,16 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         change = result.get("change")
         return None if change is None else float(change)
 
+    async def _async_pruefe_ersatz(self) -> None:
+        """Netzzähler ohne Statistik durch den Zähler des Wechselrichters ersetzen."""
+        gewaehlt = self._sources_gewaehlt()
+        paare = {q: (gewaehlt.get(q), gewaehlt.get(wr)) for q, wr in ERSATZ.items()}
+        fehlen = set(await self._async_ohne_statistik([sid for sid, _ in paare.values() if sid]))
+        ersatz = {q: wr for q, (sid, wr) in paare.items() if sid in fehlen and wr}
+        if ersatz != self.ersatz:
+            _LOGGER.info("Netzzähler ohne Statistik, stattdessen Wechselrichter: %s", ersatz)
+        self.ersatz = ersatz
+
     async def _async_ohne_statistik(self, ids: list[str]) -> list[str]:
         """Gewählte Zähler, zu denen es keine Statistik mit Summe gibt."""
         rows = await get_instance(self.hass).async_add_executor_job(
@@ -293,6 +320,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
 
     async def _async_refresh_bilanz(self, now: datetime) -> None:
         """Holt die Mengen je Zeitraum aus der Statistik und rechnet die Ersparnis."""
+        await self._async_pruefe_ersatz()
         sources = self.sources()
         starts = b.period_starts(now)
         basis: dict[tuple[str, str], float | None] = {}
@@ -344,6 +372,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         conf, sources = self.conf, self.sources()
         return b.Zusatz(
             bezug=sources.get(b.NETZBEZUG),
+            bezug_wr=sources.get(BEZUG_WR),
             akku_laden=conf.get(OPT_AKKU_LADEN) or None,
             akku_entladen=conf.get(OPT_AKKU_ENTLADEN) or None,
             wallbox=conf.get(OPT_WALLBOX) or None,
@@ -483,6 +512,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
                 else None
             ),
             "vorjahr": vorjahr,
+            "ersatz": dict(self.ersatz),
             "ohne_statistik": await self._async_ohne_statistik(gewaehlt),
             "monate": monate,
         }

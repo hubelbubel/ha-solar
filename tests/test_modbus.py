@@ -407,3 +407,34 @@ async def test_reparieren_mit_5_minuten_werten(
     assert sums[-1] == pytest.approx(20.0)
     assert sums[5] - sums[4] == pytest.approx(4.0)
     assert await statistik.async_reparieren(hass, ziel, 20) == 0
+
+
+async def test_netzzaehler_ohne_statistik_nimmt_wechselrichter(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """MT6910 ohne Einheit (keine Statistik): Einspeisung und Bezug vom Wechselrichter."""
+    tz = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=tz)
+    freezer.move_to(dt_util.as_utc(now))
+    for sid in (
+        "sensor.stromverbrauch_haus_mt6910_total_in",
+        "sensor.stromverbrauch_haus_mt6910_total_out",
+    ):
+        hass.states.async_set(sid, "6716.6", {})
+    start = datetime(2026, 12, 19, 0, 0, tzinfo=tz)
+    for sid, per_hour in (
+        ("sensor.azzurro_erzeugung_gesamt", 2.0),
+        ("sensor.azzurro_netzeinspeisung_gesamt", 0.5),
+        ("sensor.azzurro_netzbezug_gesamt", 0.25),
+    ):
+        async_import_statistics(hass, _meta(sid), _hourly(start, 12, per_hour, 1000))
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+
+    coordinator = modbus_entry.runtime_data
+    assert coordinator.ersatz == {
+        "einspeisung": "sensor.azzurro_netzeinspeisung_gesamt",
+        "netzbezug": "sensor.azzurro_netzbezug_gesamt",
+    }
+    assert float(hass.states.get("sensor.solar_einspeisung_heute").state) == pytest.approx(6)
+    assert float(hass.states.get("sensor.solar_netzbezug_heute").state) == pytest.approx(3)

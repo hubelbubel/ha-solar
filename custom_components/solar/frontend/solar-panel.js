@@ -3002,6 +3002,11 @@ class SolarPanel extends HTMLElement {
         fact("Wallbox mit Sonne dieses Jahr", num(diesesJahr.wallbox_solar_kwh, " kWh"), klein(diesesJahr)),
         fact("Wallbox mit Sonne seit Beginn", num(alle.wallbox_solar_kwh, " kWh"), klein(alle)));
     }
+    const ersatz = Object.entries(e.ersatz || {});
+    if (ersatz.length) {
+      nodes.push(h("p", { class: "note" },
+        `Der Netzzähler hat keine Statistik (meist fehlt dem Sensor die Einheit kWh oder state_class „total_increasing“). Solar rechnet deshalb ${ersatz.map(([q]) => (q === "einspeisung" ? "Einspeisung" : "Netzbezug")).join(" und ")} mit den Zählern des Wechselrichters.`));
+    }
     if ((e.ohne_statistik || []).length) {
       nodes.push(h("p", { class: "note error" },
         `Ohne Zählerstatistik: ${e.ohne_statistik.join(", ")}. Diese Werte fehlen in der Rechnung. Gewählt werden müssen Gesamtzähler in kWh mit state_class „total_increasing“ (unter Entwicklerwerkzeuge → Statistik zu sehen). `,

@@ -44,6 +44,7 @@ async def async_get_config_entry_diagnostics(
         "status": asdict(data.status) if data.status else None,
         "modbus": {"ok": data.modbus_ok, "werte": data.werte},
         "quellen_bilanz": coordinator.sources(),
+        "ersatz_ohne_statistik": coordinator.ersatz,
         "bilanz": data.bilanz,
         "ersparnis": asdict(ersparnis) if ersparnis else None,
         "umzug_offen": [asdict(a) for a in altlasten(hass, entry)],

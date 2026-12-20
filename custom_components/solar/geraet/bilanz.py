@@ -312,6 +312,7 @@ class Zusatz:
     """Weitere Zähler für den Reiter Ertrag (Statistik-IDs, jeweils optional)."""
 
     bezug: str | None = None
+    bezug_wr: str | None = None  # Ersatz, wo der Netzzähler keine Werte hat
     akku_laden: str | None = None
     akku_entladen: str | None = None
     wallbox: str | None = None
@@ -393,6 +394,8 @@ async def ersparnis_je_monat(
                 if laden is not None and entladen is not None:
                     add("akku_euro", entladen * preis.bezug - laden * preis.verguetung)
             bez = await change(z.bezug, ss, ee) if z.bezug else None
+            if bez is None and z.bezug_wr and z.bezug_wr != z.bezug:
+                bez = await change(z.bezug_wr, ss, ee)
             if z.bezug:
                 bez = None if bez is None else max(bez, 0.0)
                 add("bezug_kwh", bez)
