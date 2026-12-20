@@ -226,6 +226,8 @@ async def test_bilanz_und_ersparnis_aus_der_statistik(
     # je Stunde: Haus 1,5 + 0,25 − 0,2 + 0,1 = 1,65, davon 0,25 aus dem Netz
     assert dez["wallbox_solar_kwh"] == pytest.approx(444 * (1 - 0.25 / 1.65), abs=0.5)
     assert ertrag["kwp"] == 9.6
+    assert ertrag["ohne_statistik"] == []
+    assert ertrag["monate"][0]["monat"] == "2026-12"  # November ohne Werte fehlt
     assert ertrag["vorjahr"]["monat"]["erzeugung"] == pytest.approx(888)
     assert ertrag["vorjahr"]["monat"]["erzeugung_vorjahr"] is None
 

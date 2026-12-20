@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.3.1 – 20.12.2026
+
+- Ertrag und Ersparnis: Fehlen für einen Zeitraum die Werte des Netzzählers, gilt jetzt die Einspeisung des Wechselrichters. Vorher zählte die Einspeisung dann als 0 und der Eigenverbrauch war zu hoch.
+- Monate vor der ersten Aufzeichnung erscheinen nicht mehr als 0 kWh; ein negativer Monat (Fehler in der Statistik) zählt nicht mehr mit.
+- Hinweis im Reiter „Ertrag“, wenn ein gewählter Zähler keine Statistik hat; leere Felder zeigen „–“ statt 0.
+
 ## 0.3.0 – 20.12.2026
 
 - Neuer Reiter „Ertrag“ im Panel: wie viel der Anlage schon abbezahlt ist, voraussichtliches Datum der Amortisation, Kurve der Ersparnis seit Inbetriebnahme mit Prognose und eine Tabelle je Jahr mit Erzeugung, Ertrag je kWp, Eigenverbrauch, Einspeisung, Eigenverbrauchsquote, Autarkie und Ersparnis.

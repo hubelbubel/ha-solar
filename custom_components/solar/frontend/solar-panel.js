@@ -2996,10 +2996,16 @@ class SolarPanel extends HTMLElement {
         fact("Akku seit Beginn", fmtEuro(alle.akku_euro), e.kosten > 0 && alle.akku_euro ? `${(alle.akku_euro / (e.gesamt || 1) * 100).toLocaleString("de-DE", { maximumFractionDigits: 0 })} % der Ersparnis` : ""));
     }
     if (e.wallbox) {
-      const quote = (z) => (z.wallbox_kwh ? `${Math.round((z.wallbox_solar_kwh / z.wallbox_kwh) * 100)} % von ${num(z.wallbox_kwh, " kWh")}` : "");
+      const klein = (z) => [z.wallbox_kwh ? `${Math.round((z.wallbox_solar_kwh / z.wallbox_kwh) * 100)} % von ${num(z.wallbox_kwh, " kWh")}` : "",
+        z.wallbox_solar_euro ? `Wert ${fmtEuro(z.wallbox_solar_euro)}` : ""].filter(Boolean).join(", ");
       facts.append(
-        fact("Wallbox mit Sonne dieses Jahr", num(diesesJahr.wallbox_solar_kwh, " kWh"), `${quote(diesesJahr)}, Wert ${fmtEuro(diesesJahr.wallbox_solar_euro)}`),
-        fact("Wallbox mit Sonne seit Beginn", num(alle.wallbox_solar_kwh, " kWh"), `${quote(alle)}, Wert ${fmtEuro(alle.wallbox_solar_euro)}`));
+        fact("Wallbox mit Sonne dieses Jahr", num(diesesJahr.wallbox_solar_kwh, " kWh"), klein(diesesJahr)),
+        fact("Wallbox mit Sonne seit Beginn", num(alle.wallbox_solar_kwh, " kWh"), klein(alle)));
+    }
+    if ((e.ohne_statistik || []).length) {
+      nodes.push(h("p", { class: "note error" },
+        `Ohne Zählerstatistik: ${e.ohne_statistik.join(", ")}. Diese Werte fehlen in der Rechnung. Gewählt werden müssen Gesamtzähler in kWh mit state_class „total_increasing“ (unter Entwicklerwerkzeuge → Statistik zu sehen). `,
+        h("a", { href, onclick: nav }, "Optionen öffnen")));
     }
     if (e.akku || e.wallbox) {
       anteil.append(facts, h("p", { class: "foot" },

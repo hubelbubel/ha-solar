@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.3.0"
+VERSION: Final = "0.3.1"
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 # Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
 BILANZ_INTERVAL: Final = timedelta(minutes=5)

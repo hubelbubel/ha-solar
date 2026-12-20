@@ -177,6 +177,7 @@ async def ersparnis_im_zeitraum(
         erz = await change(erzeugung, s, e)
         if erz is None:
             continue
+        erz = max(erz, 0.0)  # weniger Zählerstand = Fehler in der Statistik
         exp: float | None = None
         for stat in einspeisung:
             exp = await change(stat, s, e)
@@ -368,6 +369,7 @@ async def ersparnis_je_monat(
             erz = await change(erzeugung, ss, ee)
             if erz is None:
                 continue
+            erz = max(erz, 0.0)  # weniger Zählerstand = Fehler in der Statistik
             gefunden = True
             exp: float | None = None
             for stat in einspeisung:

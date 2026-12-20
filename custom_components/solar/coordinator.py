@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 import json
 import logging
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import (
+    list_statistic_ids,
     statistic_during_period,
     statistics_during_period,
 )
@@ -264,6 +266,31 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             return None
         return float(result["change"] or 0.0)
 
+    async def _aenderung(self, statistic_id: str, start: datetime, end: datetime) -> float | None:
+        """Wie ``_change``, aber None, wenn im Zeitraum keine Werte liegen.
+
+        So greift bei der Einspeisung der nächste Zähler, wo der erste noch nicht lief.
+        """
+        result = await get_instance(self.hass).async_add_executor_job(
+            statistic_during_period,
+            self.hass,
+            dt_util.as_utc(start),
+            dt_util.as_utc(end),
+            statistic_id,
+            {"change"},
+            {"energy": "kWh"},
+        )
+        change = result.get("change")
+        return None if change is None else float(change)
+
+    async def _async_ohne_statistik(self, ids: list[str]) -> list[str]:
+        """Gewählte Zähler, zu denen es keine Statistik mit Summe gibt."""
+        rows = await get_instance(self.hass).async_add_executor_job(
+            partial(list_statistic_ids, self.hass, statistic_ids=set(ids))
+        )
+        mit_summe = {r["statistic_id"] for r in rows if r.get("has_sum")}
+        return [sid for sid in ids if sid not in mit_summe]
+
     async def _async_refresh_bilanz(self, now: datetime) -> None:
         """Holt die Mengen je Zeitraum aus der Statistik und rechnet die Ersparnis."""
         sources = self.sources()
@@ -292,7 +319,12 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
 
         async def window(start: datetime | None) -> tuple[float, list[dict[str, float | str]]]:
             return await b.ersparnis_im_zeitraum(
-                preise, start, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+                preise,
+                start,
+                now,
+                self._aenderung,
+                erzeugung=erzeugung,
+                einspeisung=einspeisung,
             )
 
         heute, _ = await window(starts[b.HEUTE])
@@ -373,15 +405,20 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             ("monat", now.replace(day=1, hour=0), vor.replace(day=1, hour=0)),
         ):
             jetzt_euro, _ = await b.ersparnis_im_zeitraum(
-                preise, a, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+                preise, a, now, self._aenderung, erzeugung=erzeugung, einspeisung=einspeisung
             )
             vor_euro, vor_det = await b.ersparnis_im_zeitraum(
-                preise, a_vor, vor, self._change, erzeugung=erzeugung, einspeisung=einspeisung
+                preise,
+                a_vor,
+                vor,
+                self._aenderung,
+                erzeugung=erzeugung,
+                einspeisung=einspeisung,
             )
             voll = daten_ab is not None and f"{a_vor.year:04d}-{a_vor.month:02d}" >= daten_ab
             out[name] = {
-                "erzeugung": await self._change(erzeugung, a, now),
-                "erzeugung_vorjahr": await self._change(erzeugung, a_vor, vor) if voll else None,
+                "erzeugung": await self._aenderung(erzeugung, a, now),
+                "erzeugung_vorjahr": await self._aenderung(erzeugung, a_vor, vor) if voll else None,
                 "euro": jetzt_euro,
                 "euro_vorjahr": vor_euro if voll and vor_det else None,
             }
@@ -402,7 +439,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             monate, vorjahr = cache[2], cache[3]
         elif erzeugung and preise:
             monate = await b.ersparnis_je_monat(
-                preise, now, self._change, erzeugung=erzeugung, einspeisung=einspeisung,
+                preise, now, self._aenderung, erzeugung=erzeugung, einspeisung=einspeisung,
                 zusatz=zusatz,
             )  # fmt: skip
             erster = preise[0].ab
@@ -420,6 +457,8 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             monate, vorjahr = [], {}
         ersparnis = self._ersparnis
         datum = ersparnis.voraussichtlich(now.date()) if ersparnis else None
+        kandidaten = (erzeugung, *einspeisung, zusatz.bezug, zusatz.akku_laden)
+        gewaehlt = [sid for sid in (*kandidaten, zusatz.akku_entladen, zusatz.wallbox) if sid]
         return {
             "preise": bool(preise),
             "kosten": float(conf.get(OPT_KOSTEN) or 0),
@@ -444,6 +483,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
                 else None
             ),
             "vorjahr": vorjahr,
+            "ohne_statistik": await self._async_ohne_statistik(gewaehlt),
             "monate": monate,
         }
 
