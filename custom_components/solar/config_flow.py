@@ -63,7 +63,13 @@ from .const import (
 )
 from .geraet.azzurro import STATUS_ADDRESS
 from .geraet.bilanz import Ausreisser, parse_preise
-from .statistik import async_anhaengen, async_ausreisser, async_kandidaten, reparieren
+from .statistik import (
+    DatenbankBeschaeftigt,
+    async_anhaengen,
+    async_ausreisser,
+    async_kandidaten,
+    async_reparieren,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -260,6 +266,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
 
     _statistik: str = ""
     _fehler: list[Ausreisser]
+    _max: float = MAX_PRO_STUNDE
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -325,12 +332,15 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             return self.async_abort(reason="kein_ziel")
         if user_input is not None:
             self._statistik = str(user_input["statistik"])
-            self._fehler = await async_ausreisser(
-                self.hass, self._statistik, float(user_input["max_pro_stunde"])
-            )
-            if self._fehler:
-                return await self.async_step_reparieren_ok()
-            errors["base"] = "keine_ausreisser"
+            self._max = float(user_input["max_pro_stunde"])
+            try:
+                self._fehler = await async_ausreisser(self.hass, self._statistik, self._max)
+            except DatenbankBeschaeftigt:
+                errors["base"] = "beschaeftigt"
+            else:
+                if self._fehler:
+                    return await self.async_step_reparieren_ok()
+                errors["base"] = "keine_ausreisser"
         default = next((q for q in quellen if q.endswith("erzeugung_gesamt")), quellen[0])
         schema = probatio.Schema(
             {
@@ -352,7 +362,10 @@ class SolarOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         anzahl = str(len(self._fehler))
         if user_input is not None:
-            reparieren(self.hass, self._statistik, self._fehler)
+            try:
+                anzahl = str(await async_reparieren(self.hass, self._statistik, self._max))
+            except DatenbankBeschaeftigt:
+                return self.async_abort(reason="beschaeftigt")
             return self.async_abort(
                 reason="repariert",
                 description_placeholders={"anzahl": anzahl, "statistik": self._statistik},

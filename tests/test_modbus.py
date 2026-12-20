@@ -321,3 +321,55 @@ async def test_zaehlerstatistik_reparieren(
         result["flow_id"], {"statistik": ziel, "max_pro_stunde": 20}
     )
     assert result["errors"] == {"base": "keine_ausreisser"}
+
+
+async def test_reparieren_mit_5_minuten_werten(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fehler vor den 5-Minuten-Werten: neu schreiben, danach eine gemeinsame Anpassung."""
+    from custom_components.solar import statistik
+
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 18, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    ziel = "sensor.azzurro_erzeugung_gesamt"
+    rows = _hourly(start, 10, 2.0, 14000)
+    rows[4]["state"] = 0.0
+    rows[4]["sum"] = rows[3]["sum"]
+    for r in rows[5:]:
+        r["sum"] += 14000.0
+    async_import_statistics(hass, _meta(ziel), rows)
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+
+    echt = statistik._async_reihe
+    grenze = (start + timedelta(hours=7)).timestamp()
+
+    async def reihe(hass: HomeAssistant, sid: str, ab: datetime, period: str) -> list:
+        if period == "5minute":
+            return [{"start": grenze + 300, "sum": 0.0, "state": 0.0}]
+        return await echt(hass, sid, ab, period)
+
+    monkeypatch.setattr(statistik, "_async_reihe", reihe)
+    anpassungen: list[tuple[datetime, float]] = []
+    instance = get_instance(hass)
+    original = instance.async_adjust_statistics
+
+    def adjust(sid: str, ab: datetime, wert: float, unit: str) -> None:
+        anpassungen.append((ab, wert))
+        original(sid, ab, wert, unit)
+
+    monkeypatch.setattr(instance, "async_adjust_statistics", adjust)
+    assert await statistik.async_reparieren(hass, ziel, 20) == 1
+    await async_wait_recording_done(hass)
+    assert anpassungen == [(dt_util.utc_from_timestamp(grenze), pytest.approx(-14000.0))]
+    stats = await instance.async_add_executor_job(
+        statistics_during_period, hass, start, None, {ziel}, "hour", None, {"sum"}
+    )
+    sums = [r["sum"] for r in stats[ziel]]
+    assert sums[-1] == pytest.approx(20.0)
+    assert sums[5] - sums[4] == pytest.approx(4.0)
+    assert await statistik.async_reparieren(hass, ziel, 20) == 0

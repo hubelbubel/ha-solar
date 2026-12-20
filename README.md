@@ -104,7 +104,7 @@ Meldet ein Zähler kurz 0 oder Unsinn, hält Home Assistant das für einen Zähl
 | Unsinnswert (z. B. 4 Mrd. kWh) | ebenso | 0 |
 | Summe sinkt | Zuwachs unter 0 | wie oben |
 
-Vor dem Ändern zeigt die Option die Zahl der Stunden, die Menge zu viel und die größten Fälle. Geändert werden die Summen ab jeder gefundenen Stunde (Stunden- und 5-Minuten-Werte), wie bei Entwicklerwerkzeuge → Statistik → Summe anpassen. Die Kurve im Verlauf bleibt. Ein zweiter Lauf findet nichts mehr. Schreibt in die Datenbank: vorher ein Backup.
+Vor dem Ändern zeigt die Option die Zahl der Stunden, die Menge zu viel und die größten Fälle. Korrigiert wird in einem Rutsch: Stunden vor den 5-Minuten-Werten werden mit richtiger Summe neu geschrieben, ab dort verschiebt eine Anpassung beide Tabellen gemeinsam. Vorher und nachher wartet die Option, bis die Datenbank alle Aufträge erledigt hat (höchstens 5 Minuten, sonst Hinweis „Datenbank beschäftigt“), und liest die Summen frisch, damit nichts doppelt korrigiert wird. Die Kurve im Verlauf bleibt. Ein zweiter Lauf findet nichts mehr. Schreibt in die Datenbank: vorher ein Backup.
 
 Erkannt werden die YAML-Sensoren an ihrer unique_id, die Helfer an ihrer Entitäts-ID. Die Werte der neuen Monats- und Jahreszähler rechnet Solar aus der Statistik des Gesamtzählers; ein stehengebliebener Helfer wird dabei richtiggestellt.
 
@@ -211,4 +211,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.2.1. 48 Python-Tests und 21 Node-Tests.
+Version 0.2.2. 49 Python-Tests und 21 Node-Tests.

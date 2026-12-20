@@ -149,7 +149,7 @@
       },
       "reparieren_ok": {
         "title": "Correct outliers?",
-        "description": "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting adjusts the sums from these hours on (hourly and 5-minute values). Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change."
+        "description": "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting corrects the sums in one go; this can take a minute or two. Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change."
       },
       "ersparnis": {
         "title": "Savings",
@@ -170,11 +170,13 @@
       "preis_zeile": "Line {zeile} cannot be read. Format: DD.MM.YYYY price tariff (cents).",
       "preis_doppelt": "A date appears twice.",
       "gleich": "Source and target are the same.",
+      "beschaeftigt": "The database is still working through earlier jobs. Try again in a few minutes.",
       "keine_ausreisser": "No outliers found.",
       "nichts_davor": "The source has no hours before the start of the target."
     },
     "abort": {
       "angehaengt": "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
+      "beschaeftigt": "The database is still working through earlier jobs. Try again in a few minutes.",
       "repariert": "{anzahl} hours in {statistik} corrected. The energy dashboard shows it after reloading the page.",
       "kein_ziel": "Solar has no total meter yet."
     }

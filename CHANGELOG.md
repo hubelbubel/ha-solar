@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.2.2 – 20.12.2026
+
+- „Zählerstatistik reparieren“ korrigiert jetzt alle Stunden in einem Rutsch und wartet auf die Datenbank. Mehrfaches Ausführen korrigiert nichts mehr doppelt; was frühere Läufe zu viel oder zu wenig angepasst haben, gleicht ein neuer Lauf aus.
+
 ## 0.2.1 – 20.12.2026
 
 - Optionen: „Zählerstatistik reparieren“ findet Stunden, in denen ein kurzer Lesefehler den ganzen Zählerstand doppelt ins Energie-Dashboard gebracht hat, zeigt sie und korrigiert die Summen.

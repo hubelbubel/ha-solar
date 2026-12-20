@@ -149,7 +149,7 @@
       },
       "reparieren_ok": {
         "title": "Ausreißer korrigieren?",
-        "description": "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen ab diesen Stunden angepasst (Stunden- und 5-Minuten-Werte). Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich."
+        "description": "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen in einem Rutsch korrigiert; das kann ein bis zwei Minuten dauern. Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich."
       },
       "ersparnis": {
         "title": "Ersparnis",
@@ -170,11 +170,13 @@
       "preis_zeile": "Zeile {zeile} ist nicht lesbar. Form: TT.MM.JJJJ Bezugspreis Vergütung (Cent).",
       "preis_doppelt": "Ein Datum steht doppelt.",
       "gleich": "Quelle und Ziel sind gleich.",
+      "beschaeftigt": "Die Datenbank arbeitet noch frühere Aufträge ab. In ein paar Minuten noch einmal versuchen.",
       "keine_ausreisser": "Keine Ausreißer gefunden.",
       "nichts_davor": "Die Quelle hat keine Stunden vor dem Anfang des Ziels."
     },
     "abort": {
       "angehaengt": "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
+      "beschaeftigt": "Die Datenbank arbeitet noch frühere Aufträge ab. In ein paar Minuten noch einmal versuchen.",
       "repariert": "{anzahl} Stunden in {statistik} korrigiert. Das Energie-Dashboard zeigt es nach dem Neuladen der Seite.",
       "kein_ziel": "Es gibt noch keinen Gesamtzähler in Solar."
     }

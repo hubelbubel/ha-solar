@@ -206,8 +206,8 @@ OPTIONS: dict[str, Any] = {
         "reparieren_ok": {
             "title": ("Ausreißer korrigieren?", "Correct outliers?"),
             "description": (
-                "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen ab diesen Stunden angepasst (Stunden- und 5-Minuten-Werte). Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich.",
-                "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting adjusts the sums from these hours on (hourly and 5-minute values). Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change.",
+                "{anzahl} Stunden in {statistik} mit zusammen {zuviel} kWh zu viel. Die größten:\n{beispiele}\n\nMit „Absenden“ werden die Summen in einem Rutsch korrigiert; das kann ein bis zwei Minuten dauern. Schreibt in die Datenbank: vorher ein Backup anlegen. Die Kurve im Verlauf bleibt, nur die Mengen im Energie-Dashboard ändern sich.",
+                "{anzahl} hours in {statistik} with {zuviel} kWh too much in total. The largest:\n{beispiele}\n\nSubmitting corrects the sums in one go; this can take a minute or two. Writes to the database: make a backup first. The history curve stays, only the amounts in the energy dashboard change.",
             ),
         },
         "ersparnis": {
@@ -226,6 +226,10 @@ OPTIONS: dict[str, Any] = {
         ),
         "preis_doppelt": ("Ein Datum steht doppelt.", "A date appears twice."),
         "gleich": ("Quelle und Ziel sind gleich.", "Source and target are the same."),
+        "beschaeftigt": (
+            "Die Datenbank arbeitet noch frühere Aufträge ab. In ein paar Minuten noch einmal versuchen.",
+            "The database is still working through earlier jobs. Try again in a few minutes.",
+        ),
         "keine_ausreisser": (
             "Keine Ausreißer gefunden.",
             "No outliers found.",
@@ -239,6 +243,10 @@ OPTIONS: dict[str, Any] = {
         "angehaengt": (
             "{anzahl} Stunden aus {quelle} hängen jetzt vor {ziel}. Im Energie-Dashboard nur noch {ziel} eintragen.",
             "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
+        ),
+        "beschaeftigt": (
+            "Die Datenbank arbeitet noch frühere Aufträge ab. In ein paar Minuten noch einmal versuchen.",
+            "The database is still working through earlier jobs. Try again in a few minutes.",
         ),
         "repariert": (
             "{anzahl} Stunden in {statistik} korrigiert. Das Energie-Dashboard zeigt es nach dem Neuladen der Seite.",
