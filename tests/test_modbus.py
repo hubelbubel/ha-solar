@@ -317,6 +317,43 @@ async def test_aeltere_statistik_anhaengen(
     assert result["errors"] == {"base": "nichts_davor"}
 
 
+async def test_statistik_an_den_akkuzaehler_anhaengen(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Selbst gerechneter Akku-Zähler durch den des Akkus ersetzen, ohne Verlauf zu verlieren."""
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 18, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    alt = "sensor.marstek_venus_total_charge_kwh"
+    neu = "sensor.marstek_venus_3_total_charging_energy"
+    async_import_statistics(hass, _meta(alt), _hourly(start, 20, 0.5, 1100))
+    async_import_statistics(hass, _meta(neu), _hourly(start + timedelta(hours=12), 8, 0.6, 1300))
+    await async_wait_recording_done(hass)
+    modbus_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(modbus_entry, options={"ent_akku_laden": neu})
+    assert await hass.config_entries.async_setup(modbus_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "anhaengen"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"quelle": alt, "ziel": neu}
+    )
+    assert result["reason"] == "angehaengt"
+    assert result["description_placeholders"]["anzahl"] == "12"
+    await async_wait_recording_done(hass)
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, start, None, {neu}, "hour", None, {"sum"}
+    )
+    sums = [r["sum"] for r in rows[neu]]
+    assert len(sums) == 20
+    assert sums[0] == pytest.approx(0)
+    assert sums[11] - sums[0] == pytest.approx(11 * 0.5)
+    assert sums[19] - sums[12] == pytest.approx(7 * 0.6)
+
+
 async def test_zaehlerstatistik_reparieren(
     hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:

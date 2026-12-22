@@ -136,7 +136,7 @@
         },
         "data_description": {
           "quelle": "Statistik, deren Stunden übernommen werden.",
-          "ziel": "Erzeugung oder einer der gewählten Netzzähler.",
+          "ziel": "Erzeugung oder ein gewählter Zähler für Netz, Akku oder Wallbox.",
           "ab": "Leer: alles vor dem Ziel. Sonst nur ab diesem Tag, etwa wenn der Zähler vorher nur einen Teil gemessen hat."
         }
       },

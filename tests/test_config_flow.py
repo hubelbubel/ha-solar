@@ -9,8 +9,8 @@ from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusUnit
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.solar.config_flow import suggestions
-from custom_components.solar.const import DOMAIN
+from custom_components.solar.config_flow import _vorschlag, suggestions
+from custom_components.solar.const import DOMAIN, ZUSATZ_VORSCHLAG
 
 from .conftest import add_tigo
 
@@ -176,3 +176,29 @@ async def test_optionen_preise(hass: HomeAssistant, loaded: MockConfigEntry) -> 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert loaded.options["anschaffungskosten"] == 14000
     assert loaded.options["ersparnis_startwert"] == 0
+
+
+def test_netzzaehler_neue_namen_zuerst(hass: HomeAssistant, zaehler: None) -> None:
+    assert suggestions(hass)["ent_grid_import_total"].endswith("mt6910_total_in")
+    hass.states.async_set("sensor.netz_bezug_gesamt", "13337.4", {"unit_of_measurement": "kWh"})
+    grid = suggestions(hass)
+    assert grid["ent_grid_import_total"] == "sensor.netz_bezug_gesamt"
+    assert grid["ent_grid_export_total"].endswith("mt6910_total_out")
+
+
+def test_vorschlag_nur_mit_statistik(hass: HomeAssistant) -> None:
+    """Der go-e meldet seinen Gesamtzähler zweimal, nur einer hat eine Statistik."""
+    wh = {"unit_of_measurement": "Wh", "device_class": "energy"}
+    zaehlt = {**wh, "state_class": "total_increasing"}
+    hass.states.async_set("sensor.go_echarger_250562_total_energy_charged", "2163910", wh)
+    assert _vorschlag(hass, ZUSATZ_VORSCHLAG["ent_wallbox_energie"]) is None
+    hass.states.async_set("sensor.go_echarger_250562_eto", "2163910", zaehlt)
+    hass.states.async_set("sensor.go_echarger_250562_total_energy_charged", "2163910", zaehlt)
+    assert _vorschlag(hass, ZUSATZ_VORSCHLAG["ent_wallbox_energie"]) == (
+        "sensor.go_echarger_250562_eto"
+    )
+    hass.states.async_set("sensor.marstek_venus_total_charge_kwh", "1190", zaehlt)
+    hass.states.async_set("sensor.marstek_venus_3_total_charging_energy", "1300", zaehlt)
+    assert _vorschlag(hass, ZUSATZ_VORSCHLAG["ent_akku_laden"]) == (
+        "sensor.marstek_venus_3_total_charging_energy"
+    )

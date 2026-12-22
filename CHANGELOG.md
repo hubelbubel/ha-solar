@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.3.5 – 22.12.2026
+
+- „Ältere Zählerstatistik anhängen“ geht jetzt auch an die gewählten Zähler für Akku und Wallbox. So lässt sich etwa ein selbst gerechneter Akku-Zähler durch den des Akkus ersetzen, ohne den Verlauf zu verlieren.
+- Akku und Wallbox: Vorgeschlagen werden nur noch Zähler, für die Home Assistant eine Statistik führt. Beim go-e steht der Gesamtzähler `…_eto` vorn.
+- Netzzähler: Vorgeschlagen werden zuerst `sensor.netz_bezug_gesamt` und `sensor.netz_einspeisung_gesamt`.
+
 ## 0.3.4 – 22.12.2026
 
 - Die Diagnose-Datei reicht jetzt für eine Fehlersuche ohne Rückfragen: mit Rohwerten des Wechselrichters und der Ertragsrechnung je Monat.

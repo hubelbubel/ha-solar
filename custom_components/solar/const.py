@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.3.4"
+VERSION: Final = "0.3.5"
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 # Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
 BILANZ_INTERVAL: Final = timedelta(minutes=5)
@@ -30,9 +30,13 @@ DEFAULT_UNIT_ID: Final = 1
 ENT_GRID_IMPORT: Final = "ent_grid_import_total"
 ENT_GRID_EXPORT: Final = "ent_grid_export_total"
 GRID_KEYS: Final = (ENT_GRID_IMPORT, ENT_GRID_EXPORT)
-GRID_SUGGESTIONS: Final[dict[str, str]] = {
-    ENT_GRID_IMPORT: "sensor.stromverbrauch_haus_mt6910_total_in",
-    ENT_GRID_EXPORT: "sensor.stromverbrauch_haus_mt6910_total_out",
+# Vorschläge für den Netzzähler, der erste vorhandene gilt
+GRID_SUGGESTIONS: Final[dict[str, tuple[str, ...]]] = {
+    ENT_GRID_IMPORT: ("sensor.netz_bezug_gesamt", "sensor.stromverbrauch_haus_mt6910_total_in"),
+    ENT_GRID_EXPORT: (
+        "sensor.netz_einspeisung_gesamt",
+        "sensor.stromverbrauch_haus_mt6910_total_out",
+    ),
 }
 
 # Optionen für die Ersparnis
@@ -44,13 +48,13 @@ OPT_AKKU_LADEN: Final = "ent_akku_laden"
 OPT_AKKU_ENTLADEN: Final = "ent_akku_entladen"
 OPT_WALLBOX: Final = "ent_wallbox_energie"
 ZUSATZ_KEYS: Final = (OPT_AKKU_LADEN, OPT_AKKU_ENTLADEN, OPT_WALLBOX)
-# Vorschläge: erster Energiezähler, dessen ID alle Wörter einer Gruppe enthält
+# Vorschläge: erster Zähler mit Statistik, dessen ID alle Wörter einer Gruppe enthält
 ZUSATZ_VORSCHLAG: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
     OPT_AKKU_LADEN: (("marstek", "total_charg"), ("battery", "charge", "total")),
     OPT_AKKU_ENTLADEN: (("marstek", "total_discharg"), ("battery", "discharge", "total")),
     OPT_WALLBOX: (
-        ("go_e", "total"),
         ("go_echarger", "eto"),
+        ("go_e", "total"),
         ("go_echarger", "energy"),
         ("wallbox", "total"),
     ),

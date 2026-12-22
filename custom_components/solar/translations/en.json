@@ -136,7 +136,7 @@
         },
         "data_description": {
           "quelle": "Statistics whose hours are copied.",
-          "ziel": "Generation or one of the chosen grid meters.",
+          "ziel": "Generation or a chosen meter for grid, battery or wallbox.",
           "ab": "Empty: everything before the target. Otherwise only from this day, e.g. if the meter measured only a part before."
         }
       },

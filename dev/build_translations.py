@@ -95,7 +95,7 @@ ANHAENGEN_FIELDS: dict[str, tuple[T, T]] = {
         ("Älterer Zähler", "Older meter"),
         ("Statistik, deren Stunden übernommen werden.", "Statistics whose hours are copied."),
     ),
-    "ziel": (("Zähler in Solar", "Meter in Solar"), ("Erzeugung oder einer der gewählten Netzzähler.", "Generation or one of the chosen grid meters.")),
+    "ziel": (("Zähler in Solar", "Meter in Solar"), ("Erzeugung oder ein gewählter Zähler für Netz, Akku oder Wallbox.", "Generation or a chosen meter for grid, battery or wallbox.")),
 }
 ANHAENGEN_FIELDS["ab"] = (
     ("Nur Stunden ab", "Only hours from"),

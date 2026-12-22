@@ -84,7 +84,11 @@ TITLE = "Azzurro Solar"
 
 def suggestions(hass: HomeAssistant) -> dict[str, str]:
     """Vorbelegung: Auswahl des Energy Hub, sonst vorhandene Azzurro-Entitäten."""
-    grid = {key: eid for key, eid in GRID_SUGGESTIONS.items() if hass.states.get(eid) is not None}
+    grid = {
+        key: eid
+        for key, ids in GRID_SUGGESTIONS.items()
+        if (eid := next((i for i in ids if hass.states.get(i) is not None), None))
+    }
     hub = hass.config_entries.async_entries(ENERGY_HUB_DOMAIN)
     if hub:
         conf = {**hub[0].data, **hub[0].options}
@@ -102,11 +106,16 @@ def suggestions(hass: HomeAssistant) -> dict[str, str]:
 
 
 def _vorschlag(hass: HomeAssistant, worte: tuple[tuple[str, ...], ...]) -> str | None:
-    """Erster Energiezähler, dessen ID alle Wörter einer Gruppe enthält."""
+    """Erster Zähler, dessen ID alle Wörter einer Gruppe enthält.
+
+    Nur mit ``state_class`` für Zähler: Ohne sie führt Home Assistant keine Statistik,
+    und Ertrag und Ersparnis hätten nichts zu rechnen.
+    """
     ids = sorted(
         st.entity_id
         for st in hass.states.async_all("sensor")
         if st.attributes.get("unit_of_measurement") in ("kWh", "Wh", "MWh")
+        and st.attributes.get("state_class") in ("total", "total_increasing")
     )
     for gruppe in worte:
         for entity_id in ids:
@@ -294,7 +303,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
         )
 
     def _ziele(self) -> list[str]:
-        """Gesamtzähler, an die sich eine ältere Statistik hängen lässt (auch die Netzzähler)."""
+        """Ziele fürs Anhängen einer älteren Statistik, auch Netz, Akku und Wallbox."""
         registry = er.async_get(self.hass)
         own = sorted(
             ent.entity_id
@@ -303,7 +312,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             and not ent.entity_id.startswith("sensor.solar_ersparnis")
         )  # fmt: skip
         conf = {**self.config_entry.data, **self.config_entry.options}
-        keys = (ENT_PV_ENERGY_TOTAL, ENT_GRID_IMPORT, ENT_GRID_EXPORT)
+        keys = (ENT_PV_ENERGY_TOTAL, ENT_GRID_IMPORT, ENT_GRID_EXPORT, *ZUSATZ_KEYS)
         extra = [str(conf[k]) for k in keys if conf.get(k)]
         return list(dict.fromkeys([*own, *extra]))
 

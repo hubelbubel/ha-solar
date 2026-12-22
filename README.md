@@ -22,7 +22,7 @@ Solar nutzt die gemeinsame Modbus-Verbindung von Home Assistant (keine eigene Bi
 Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro Solar“. Es gibt nur einen Eintrag. Ändern: Eintrag → drei Punkte → „Neu konfigurieren“.
 
 1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
-2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
+2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.netz_bezug_gesamt` / `sensor.netz_einspeisung_gesamt`, sonst `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
 3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
 
 Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
@@ -87,7 +87,7 @@ Gab es davor noch einen anderen Zähler (beim Nutzer `sensor.zp2es006n8c514_insg
 
 | Schritt | Was passiert |
 |---|---|
-| Auswahl | Quelle: jede Statistik in Energie-Einheiten mit Summe; Ziel: ein Gesamtzähler von Solar |
+| Auswahl | Quelle: jede Statistik in Energie-Einheiten mit Summe; Ziel: ein Gesamtzähler von Solar oder ein gewählter Zähler für Netz, Akku oder Wallbox |
 | Übernahme | nur Stunden vor der ersten Stunde des Ziels, auf Wunsch erst ab einem Tag; Einheit wird umgerechnet (Wh → kWh) |
 | Anschluss | Summen so verschoben, dass die letzte alte Stunde bei der ersten Summe des Ziels endet; die Stunde des Wechsels zählt nicht |
 | danach | im Energie-Dashboard nur noch das Ziel eintragen; die alte Statistik bleibt und lässt sich unter Entwicklerwerkzeuge → Statistik löschen |
@@ -246,4 +246,4 @@ Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standor
 
 ## Stand
 
-Version 0.3.4. 58 Python-Tests und 27 Node-Tests.
+Version 0.3.5. 61 Python-Tests und 27 Node-Tests.
