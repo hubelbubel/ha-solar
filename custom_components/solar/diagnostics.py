@@ -28,6 +28,8 @@ async def async_get_config_entry_diagnostics(
         return [
             *coordinator.entities.values(),
             *coordinator.sources().values(),
+            # Leistung zuerst, damit ihr Verlauf für alle Paneele dabei ist
+            *(ent for p in paneele for key, ent in p["entities"].items() if key == "power"),
             *(ent for p in paneele for ent in p["entities"].values()),
         ]
 

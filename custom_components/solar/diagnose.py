@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 from difflib import get_close_matches
 from enum import Enum
 import inspect
+import json
 import re
 from typing import Any
 
@@ -27,7 +28,7 @@ from homeassistant.util import dt as dt_util
 
 GESCHWAERZT = "**REDACTED**"
 VERLAUF_STUNDEN = 48
-VERLAUF_ENTITAETEN = 80
+VERLAUF_ENTITAETEN = 160
 VERLAUF_WECHSEL = 300
 """So viele Wechsel einer Entität ohne Zahlenwerte stehen höchstens im Verlauf (die jüngsten)."""
 STATISTIK_TAGE = 14
@@ -52,6 +53,7 @@ _MUSTER = (
                 r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.]*\d)"), GESCHWAERZT),
 )  # fmt: skip
 _ENTITAET = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+_ENTITAET_IM_TEXT = re.compile(r"(?<![\w./])[a-z_]+\.[a-z0-9_]+(?![\w(])")
 # Personen und Handys gehören nicht in die Datei, auch wenn eine Einstellung sie nennt
 PRIVAT = frozenset({"calendar", "device_tracker", "notify", "person", "todo", "zone"})
 _DOMAENEN = frozenset({
@@ -59,6 +61,13 @@ _DOMAENEN = frozenset({
     "event", "fan", "image", "input_boolean", "input_button", "input_datetime", "input_number",
     "input_select", "input_text", "light", "lock", "media_player", "number", "script", "select",
     "sensor", "switch", "text", "update", "vacuum", "valve", "water_heater", "weather",
+})  # fmt: skip
+# Aktionen wie „light.turn_on“ sehen in Konfigurationen aus wie Entitäten
+_DIENSTE = frozenset({
+    "close_cover", "decrement", "increment", "lock", "open", "open_cover", "play_media", "press",
+    "reload", "select_option", "set_cover_position", "set_datetime", "set_hvac_mode", "set_options",
+    "set_temperature", "set_value", "snapshot", "start", "stop", "stop_cover", "toggle", "trigger",
+    "turn_off", "turn_on", "unlock",
 })  # fmt: skip
 
 # Ohne sinnvollen Verlauf
@@ -366,20 +375,32 @@ async def _statistik(hass: HomeAssistant, ids: list[str]) -> dict[str, Any]:
     return out
 
 
+def genannte_entitaeten(objekt: Any) -> set[str]:
+    """Entitäten einer Automation oder eines Skripts, auch die nur in Vorlagen genannten.
+
+    Home Assistant kennt über ``referenced_entities`` nur Auslöser, Bedingungen und Ziele.
+    """
+    roh = json.dumps(getattr(objekt, "raw_config", None), default=str, ensure_ascii=False)
+    im_text = {
+        i
+        for i in _ENTITAET_IM_TEXT.findall(roh)
+        if i.split(".", 1)[0] in _DOMAENEN and i.split(".", 1)[1] not in _DIENSTE
+    }
+    return im_text | set(getattr(objekt, "referenced_entities", None) or ())
+
+
 def _automationen(hass: HomeAssistant, ids: Iterable[str]) -> list[dict[str, Any]]:
     """Automationen und Skripte, die eine der Entitäten nennen, mit ihrer Konfiguration."""
-    from homeassistant.components.automation import automations_with_entity  # noqa: PLC0415
-    from homeassistant.components.script import scripts_with_entity  # noqa: PLC0415
-
-    benutzt: dict[str, list[str]] = {}
-    for entity_id in ids:
-        for finden in (automations_with_entity, scripts_with_entity):
-            for treffer in finden(hass, entity_id):
-                benutzt.setdefault(treffer, []).append(entity_id)
+    gesucht = list(dict.fromkeys(ids))
+    treffer: list[tuple[str, Any, list[str]]] = []
+    for domain in ("automation", "script"):
+        komponente: Any = hass.data.get(domain)
+        for objekt in getattr(komponente, "entities", ()):
+            genannt = genannte_entitaeten(objekt)
+            if benutzt := [i for i in gesucht if i in genannt]:
+                treffer.append((objekt.entity_id, objekt, benutzt))
     out = []
-    for name, entitaeten in sorted(benutzt.items()):
-        komponente: Any = hass.data.get(name.split(".", 1)[0])
-        objekt = komponente.get_entity(name) if hasattr(komponente, "get_entity") else None
+    for name, objekt, entitaeten in sorted(treffer, key=lambda t: t[0]):
         state = hass.states.get(name)
         out.append(
             {
@@ -468,7 +489,11 @@ async def async_diagnose(
             out[name] = await _sicher(teil)
         aktualisierung = getattr(entry.runtime_data, "last_exception", None)
         if aktualisierung is not None:
-            out["letzter_fehler"] = f"{type(aktualisierung).__name__}: {aktualisierung}"
+            # Der Fehler bleibt nach der nächsten guten Abfrage stehen
+            out["letzter_fehler"] = {
+                "text": f"{type(aktualisierung).__name__}: {aktualisierung}",
+                "behoben": getattr(entry.runtime_data, "last_update_success", None),
+            }
 
     eigene = [e.entity_id for e in _eigene(hass, entry)]
     gewaehlt = entitaeten_in(hass, [entry.data, entry.options, [u["data"] for u in unter]])
