@@ -10,10 +10,10 @@ if ! command -v uv >/dev/null 2>&1; then
   pip install -q uv --break-system-packages >/dev/null 2>&1 || pip install -q uv
 fi
 
-if [ ! -x "$VENV/bin/python" ] || [ requirements_test.txt -nt "$VENV/.fertig" ]; then
+if [ ! -x "$VENV/bin/python" ] || [ requirements_test.lock -nt "$VENV/.fertig" ]; then
   echo "Richte .venv ein (Python 3.14, Home Assistant, Tests) …"
   uv venv -q --allow-existing -p 3.14 "$VENV"
-  uv pip install -q -p "$VENV" -r requirements_test.txt playwright
+  uv pip install -q -p "$VENV" -r requirements_test.lock playwright==1.66.1
   touch "$VENV/.fertig"
 fi
 

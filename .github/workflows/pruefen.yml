@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r requirements_test.txt
+      - run: pip install -r requirements_test.lock
       - run: pytest tests -q
       - run: ruff check custom_components tests dev
       - run: ruff format --check custom_components
@@ -23,12 +23,19 @@ jobs:
           node-version: "22"
       - run: node --test tests/*.mjs
 
+  gemeinsam:
+    name: Gemeinsamer Test
+    uses: hubelbubel/ha-zuhause/.github/workflows/gemeinsam.yml@main
+
   hassfest:
     name: Hassfest (Home-Assistant-Vorgaben)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: home-assistant/actions/hassfest@master
+      # Feste Version: Neue Regeln von hassfest sollen kein Release blockieren (dev/sperren.sh)
+      - run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/github/workspace"
+          ghcr.io/home-assistant/hassfest:2026.10.4
 
   hacs:
     name: HACS-Prüfung
@@ -47,7 +54,7 @@ jobs:
   # Sein Text ist der Abschnitt der Version aus CHANGELOG.md; den zeigt Home Assistant beim Update.
   release:
     name: Release für neue Version
-    needs: [tests, hassfest]
+    needs: [tests, gemeinsam, hassfest]
     # Die Vorlage selbst bekommt keine Releases, nur die daraus entstandenen Integrationen.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !endsWith(github.repository, '-vorlage')
     runs-on: ubuntu-latest
