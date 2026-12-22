@@ -55,6 +55,8 @@ def ws_config(
             "version": VERSION,
             "entities": coordinator.entities,
             "settings": coordinator.settings,
+            "herkunft": coordinator.herkunft(),
+            "bilanz": coordinator.bilanz_entities(),
             "grid_from_energy_hub": coordinator.grid_from_energy_hub,
         },
     )

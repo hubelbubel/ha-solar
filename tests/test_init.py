@@ -88,6 +88,8 @@ async def test_websocket_config_layout_und_raster(
     assert cfg["entities"]["ent_pv_power"] == "sensor.pv_power"
     assert cfg["settings"] == {"tigo_string_mppt1": "A", "tigo_string_mppt2": ""}
     assert cfg["grid_from_energy_hub"] is False
+    assert cfg["herkunft"] == []  # ohne Gesamtzähler keine Bilanz
+    assert cfg["bilanz"] == {}
 
     await ws.send_json_auto_id({"type": "solar/set_grid", "grid": {"A1": [0, 1], "A2": [0, 0]}})
     assert (await ws.receive_json())["success"]

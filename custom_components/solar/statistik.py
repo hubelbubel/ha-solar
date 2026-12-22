@@ -44,6 +44,7 @@ async def async_anhaengen(
 ) -> int:
     """Kopiert die Stunden von ``quelle`` vor den Anfang von ``ziel``; Rückgabe: Anzahl."""
     instance = get_instance(hass)
+    await _async_warten(hass)
     meta = await instance.async_add_executor_job(partial(get_metadata, hass, statistic_ids={ziel}))
     if ziel not in meta:
         return 0
@@ -75,6 +76,11 @@ async def async_anhaengen(
             for r in neu
         ],
     )
+    # Das Energie-Dashboard zeigt die Summe der allerersten Stunde als Verbrauch: bei 0 anfangen
+    if erste := neu[0]["sum"]:
+        instance.async_adjust_statistics(
+            ziel, dt_util.utc_from_timestamp(neu[0]["start"]), -erste, unit
+        )
     return len(neu)
 
 

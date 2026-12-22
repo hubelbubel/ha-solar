@@ -301,6 +301,7 @@ async def test_aeltere_statistik_anhaengen(
     # 1 kWh je Stunde vorher (aus Wh umgerechnet), lückenlos an den neuen Zähler
     assert sums[1] - sums[0] == pytest.approx(1.0)
     assert sums[11] == pytest.approx(sums[12])  # Stunde des Wechsels zählt nicht
+    assert sums[0] == pytest.approx(0)  # sonst zeigt das Dashboard die erste Stunde als Verbrauch
 
     # zweites Mal: nichts mehr davor
     result = await hass.config_entries.options.async_init(modbus_entry.entry_id)
@@ -443,3 +444,59 @@ async def test_netzzaehler_ohne_statistik_nimmt_wechselrichter(
     }
     assert float(hass.states.get("sensor.solar_einspeisung_heute").state) == pytest.approx(6)
     assert float(hass.states.get("sensor.solar_netzbezug_heute").state) == pytest.approx(3)
+
+
+async def test_umbenannter_netzzaehler_faellt_auf(
+    hass: HomeAssistant, modbus_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Die alte Statistik steht noch da, die Entität nicht: Wechselrichter, sichtbar als Ersatz."""
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 19, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    for sid in (
+        "sensor.stromverbrauch_haus_mt6910_total_in",
+        "sensor.stromverbrauch_haus_mt6910_total_out",
+        "sensor.azzurro_netzeinspeisung_gesamt",
+        "sensor.azzurro_netzbezug_gesamt",
+        "sensor.azzurro_erzeugung_gesamt",
+    ):
+        async_import_statistics(hass, _meta(sid), _hourly(start, 3, 1.0, 100))
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+    coordinator = modbus_entry.runtime_data
+    assert coordinator.ersatz_grund == {"einspeisung": "fehlt", "netzbezug": "fehlt"}
+    zeile = next(z for z in coordinator.herkunft() if z["menge"] == "netzbezug")
+    assert zeile["quelle"] == "wechselrichter"
+    assert zeile["ersatz"] is True
+    assert zeile["gewaehlt"] == "sensor.stromverbrauch_haus_mt6910_total_in"
+    bezug = hass.states.get("sensor.solar_netzbezug_heute")
+    assert bezug.attributes["quelle"] == "Wechselrichter, weil der Netzzähler nicht nutzbar ist"
+    assert bezug.attributes["zaehler"] == ["sensor.azzurro_netzbezug_gesamt"]
+
+
+async def test_herkunft_mit_netzzaehler(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    zaehler: None,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    now = datetime(2026, 12, 19, 12, 30, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(dt_util.as_utc(now))
+    start = dt_util.as_utc(datetime(2026, 12, 19, 0, 0, tzinfo=dt_util.get_default_time_zone()))
+    for sid in (
+        "sensor.stromverbrauch_haus_mt6910_total_in",
+        "sensor.stromverbrauch_haus_mt6910_total_out",
+        "sensor.azzurro_erzeugung_gesamt",
+    ):
+        async_import_statistics(hass, _meta(sid), _hourly(start, 3, 1.0, 100))
+    await async_wait_recording_done(hass)
+    await _setup(hass, modbus_entry)
+    coordinator = modbus_entry.runtime_data
+    assert [(z["menge"], z["quelle"], z["ersatz"]) for z in coordinator.herkunft()] == [
+        ("erzeugung", "wechselrichter", False),
+        ("netzbezug", "zaehler", False),
+        ("einspeisung", "zaehler", False),
+    ]
+    assert coordinator.bilanz_entities()["verbrauch_heute"] == "sensor.solar_verbrauch_heute"
+    autarkie = hass.states.get("sensor.solar_autarkie_heute")
+    assert autarkie.attributes["quelle"] == "Netzzähler und Wechselrichter"

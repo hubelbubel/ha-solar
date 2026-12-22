@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from custom_components.solar.geraet import bilanz as b
-from custom_components.solar.geraet.azzurro import REGISTERS_BY_KEY, decode, plausible
+from custom_components.solar.geraet.azzurro import REGISTERS_BY_KEY, Zaehlerschutz, decode
 
 
 def test_dekodieren_mit_faktoren_und_uint32() -> None:
@@ -23,16 +24,54 @@ def test_dekodieren_mit_faktoren_und_uint32() -> None:
     assert werte["erzeugung_heute"] is None  # nicht gelesen
 
 
-def test_zaehler_nur_steigend_tageszaehler_nachts_zurueck() -> None:
+def _um(hour: int, minute: int = 0, tag: int = 19) -> datetime:
+    return datetime(2026, 12, tag, hour, minute, tzinfo=ZoneInfo("Europe/Berlin"))
+
+
+def test_zaehlerschutz_verwirft_null_und_ruecksprung() -> None:
+    schutz = Zaehlerschutz()
     gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
     heute = REGISTERS_BY_KEY["erzeugung_heute"]
-    leistung = REGISTERS_BY_KEY["pv1_leistung"]
-    assert not plausible(gesamt, 14210.3, 0, 0)
-    assert plausible(gesamt, 14210.3, 14210.4, 12)
-    assert not plausible(heute, 8.4, 0, 12)
-    assert plausible(heute, 8.4, 0, 0)
-    assert plausible(heute, 8.4, 0, 23)
-    assert plausible(leistung, 3000, 0, 12)
+    assert schutz(gesamt, 14210.3, _um(12)) == 14210.3
+    assert schutz(gesamt, 0, _um(12, 1)) == 14210.3
+    assert schutz(gesamt, None, _um(12, 2)) is None  # Ausfall
+    assert schutz(gesamt, 0, _um(12, 3)) == 14210.3  # gilt auch danach noch
+    assert schutz(gesamt, 14210.4, _um(12, 4)) == 14210.4
+    assert schutz(heute, 8.4, _um(12)) == 8.4
+    assert schutz(heute, 0, _um(12, 1)) == 8.4
+    assert schutz(heute, 0, _um(23)) == 0
+    assert schutz(REGISTERS_BY_KEY["pv1_leistung"], 0, _um(12)) == 0
+
+
+def test_zaehlerschutz_gesamt_faengt_nie_mit_null_an() -> None:
+    schutz = Zaehlerschutz()
+    gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
+    assert schutz(gesamt, 0, _um(12)) is None
+    assert schutz(gesamt, 14210.3, _um(12, 1)) == 14210.3
+
+
+def test_zaehlerschutz_unsinnswert_sperrt_die_richtigen_werte_nicht() -> None:
+    schutz = Zaehlerschutz()
+    gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
+    assert schutz(gesamt, 14210.3, _um(12)) == 14210.3
+    assert schutz(gesamt, 296_000_000.0, _um(12, 1)) == 14210.3
+    assert schutz(gesamt, 90_000.0, _um(12, 2)) == 14210.3
+    assert schutz(gesamt, 14210.5, _um(12, 3)) == 14210.5
+
+
+def test_zaehlerschutz_nach_langer_luecke_und_geraetetausch() -> None:
+    schutz = Zaehlerschutz()
+    gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
+    heute = REGISTERS_BY_KEY["erzeugung_heute"]
+    schutz(gesamt, 14210.3, _um(12))
+    schutz(heute, 8.4, _um(12))
+    # HA hing über Nacht: 20 kWh mehr, Tageszähler wieder klein
+    assert schutz(gesamt, 14230.3, _um(10, tag=20)) == 14230.3
+    assert schutz(heute, 1.2, _um(10, tag=20)) == 1.2
+    # neues Gerät: der kleine Stand gilt erst, wenn er 10 Minuten stimmig bleibt
+    assert schutz(gesamt, 3.0, _um(11, 0, 20)) == 14230.3
+    assert schutz(gesamt, 3.1, _um(11, 5, 20)) == 14230.3
+    assert schutz(gesamt, 3.2, _um(11, 10, 20)) == 3.2
 
 
 def test_preise_lesen() -> None:

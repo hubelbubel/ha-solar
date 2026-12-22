@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.3.3 – 22.12.2026
+
+- Neu im Reiter „Jetzt“: „Woher die Werte kommen“ zeigt für Erzeugung, Bezug und Einspeisung, ob Netzzähler oder Wechselrichter gilt, mit Entität. Springt der Wechselrichter für den Netzzähler ein, steht der Grund dabei. Die Bilanzsensoren haben dafür die Attribute „quelle“ und „zaehler“.
+- Behoben: Die Kacheln im Reiter „Jetzt“ nahmen Bezug und Einspeisung vom Wechselrichter, die Bilanz vom Netzzähler. Jetzt nehmen beide den Netzzähler.
+- Diagramme: Ein Tipp zeigt die Werte und lässt sie stehen, Wischen verschiebt, ein zweiter Tipp schließt. Auch in den Kurven im Reiter „Ertrag“.
+- Zähler des Wechselrichters: Falsche Stände werden auch nach einem kurzen Ausfall erkannt und nicht mehr in die Statistik übernommen.
+- „Ältere Zählerstatistik anhängen“ beginnt bei 0. „Zählerstatistik reparieren“ findet auch den falschen Anfangswert früher angehängter Statistiken.
+
 ## 0.3.2 – 20.12.2026
 
 - Neu: Verbrauch heute, Monat und Jahr (Eigenverbrauch + Netzbezug). Ersetzt einen Verbrauchszähler-Helfer für den gesamten Stromverbrauch.

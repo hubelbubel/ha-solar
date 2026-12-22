@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Final
 
 type Reader = Callable[[int, int], Awaitable[list[int]]]
@@ -104,14 +105,62 @@ async def read_raw(read: Reader) -> dict[int, int]:
     return raw
 
 
-def plausible(reg: Register, old: float | None, new: float | None, hour: int) -> bool:
-    """Darf ein Zähler den neuen Wert annehmen?
+MAX_GESAMT_KWH: Final = 1_000_000.0  # mehr hat keine Hausanlage; darüber ist es ein Lesefehler
+MAX_HEUTE_KWH: Final = 1_000.0
+MAX_KW: Final = 40.0  # so schnell darf ein Zähler höchstens steigen
+SPIEL_KWH: Final = 1.0
+BESTAETIGT: Final = timedelta(minutes=10)
 
-    Zähler steigen nur. Ein Lesefehler (0 oder ein Sprung nach unten) würde in der
-    Statistik als Rücksetzen gelten und danach den ganzen Stand noch einmal zählen.
-    Die Tageszähler setzt der Wechselrichter um Mitternacht zurück; erlaubt ist das
-    zwischen 23 und 2 Uhr, damit eine etwas falsch gehende Uhr im Gerät nicht stört.
+
+def moeglich(reg: Register, old: float, new: float, vergangen: timedelta) -> bool:
+    """Liegt ein Zähler so weit über dem alten Stand, wie es in der Zeit sein kann?"""
+    hours = max(0.0, vergangen.total_seconds()) / 3600
+    return old <= new <= old + MAX_KW * hours + SPIEL_KWH
+
+
+@dataclass
+class _Stand:
+    wert: float
+    zeit: datetime
+
+
+class Zaehlerschutz:
+    """Lässt nur glaubwürdige Zählerstände durch und merkt sich den letzten, auch über Ausfälle.
+
+    Zähler steigen nur. Ein Lesefehler (0, ein Sprung nach unten oder ein Unsinnswert) würde
+    in der Statistik als Rücksetzen gelten und danach den ganzen Stand noch einmal zählen.
+    Die Tageszähler setzt der Wechselrichter um Mitternacht zurück; erlaubt ist das zwischen
+    23 und 2 Uhr (die Uhr im Gerät geht etwas falsch) und an einem neuen Tag nach einer Lücke.
+    Bleibt ein abgelehnter Stand 10 Minuten lang stimmig, gilt er (etwa nach einem Gerätetausch).
     """
-    if new is None or not reg.counter or old is None or new >= old:
-        return True
-    return reg.daily and hour in (23, 0, 1)
+
+    def __init__(self) -> None:
+        self._gut: dict[str, _Stand] = {}
+        self._neu: dict[str, tuple[datetime, _Stand]] = {}  # abgelehnt: seit wann, letzter Stand
+
+    def __call__(self, reg: Register, new: float | None, now: datetime) -> float | None:
+        """Der Wert, der gelten soll: der neue, sonst der letzte gute (None ohne einen)."""
+        if new is None or not reg.counter:
+            return new
+        gut = self._gut.get(reg.key)
+        grenze = MAX_HEUTE_KWH if reg.daily else MAX_GESAMT_KWH
+        if new <= grenze and (reg.daily or new > 0) and self._glaubwuerdig(reg, gut, new, now):
+            self._gut[reg.key] = _Stand(new, now)
+            self._neu.pop(reg.key, None)
+            return new
+        return gut.wert if gut else None
+
+    def _glaubwuerdig(self, reg: Register, gut: _Stand | None, new: float, now: datetime) -> bool:
+        if gut is None or moeglich(reg, gut.wert, new, now - gut.zeit):
+            return True
+        if (
+            reg.daily
+            and new < gut.wert
+            and (now.hour in (23, 0, 1) or now.date() != gut.zeit.date())
+        ):
+            return True
+        seit, letzter = self._neu.get(reg.key, (now, _Stand(new, now)))
+        if not moeglich(reg, letzter.wert, new, now - letzter.zeit):
+            seit = now
+        self._neu[reg.key] = (seit, _Stand(new, now))
+        return now - seit >= BESTAETIGT

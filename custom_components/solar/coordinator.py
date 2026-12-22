@@ -17,7 +17,7 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -51,7 +51,7 @@ from .const import (
 )
 from .geraet import bilanz as b
 from .geraet.anlage import Lage, Paneel, Status, inverter_status, lage
-from .geraet.azzurro import REGISTERS, decode, plausible, read_raw
+from .geraet.azzurro import REGISTERS, Zaehlerschutz, decode, read_raw
 from .geraet.tigo import RegistryEntity, build_layout
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,6 +117,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self.unit = unit
         self._werte: dict[str, float | None] = {}
         self._modbus_failed = False
+        self._schutz = Zaehlerschutz()
         self._monoton = b.Monoton()
         self._bilanz_at: datetime | None = None
         self._starts: dict[str, datetime] = {}
@@ -124,6 +125,8 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self._basis_total: dict[str, float | None] = {}
         self._ersparnis: b.Ersparnis | None = None
         self.ersatz: dict[str, str] = {}
+        self.ersatz_grund: dict[str, str] = {}
+        """Warum der Netzzähler nicht gilt: „fehlt“ (gibt es nicht) oder „ohne_statistik“."""
         self._ertrag: tuple[datetime, Any, list[dict[str, Any]], dict[str, Any]] | None = None
 
     @property
@@ -250,12 +253,12 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             _LOGGER.info("Wechselrichter wieder lesbar")
         self._modbus_failed = False
         new = decode(raw)
-        hour = dt_util.now().hour
+        now = dt_util.now()
         for reg in REGISTERS:
-            old = self._werte.get(reg.key)
-            if not plausible(reg, old, new.get(reg.key), hour):
-                _LOGGER.debug("%s: %s → %s verworfen", reg.key, old, new.get(reg.key))
-                new[reg.key] = old
+            gelesen = new.get(reg.key)
+            new[reg.key] = self._schutz(reg, gelesen, now)
+            if new[reg.key] != gelesen:
+                _LOGGER.debug("%s: %s verworfen, es gilt %s", reg.key, gelesen, new[reg.key])
         self._werte = new
         return True
 
@@ -304,11 +307,71 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         """Netzzähler ohne Statistik durch den Zähler des Wechselrichters ersetzen."""
         gewaehlt = self._sources_gewaehlt()
         paare = {q: (gewaehlt.get(q), gewaehlt.get(wr)) for q, wr in ERSATZ.items()}
-        fehlen = set(await self._async_ohne_statistik([sid for sid, _ in paare.values() if sid]))
-        ersatz = {q: wr for q, (sid, wr) in paare.items() if sid in fehlen and wr}
+        ids = [sid for sid, _ in paare.values() if sid]
+        grund = dict.fromkeys(await self._async_ohne_statistik(ids), "ohne_statistik")
+        # Nach dem Umbenennen eines Zählers kann seine alte Statistik stehen bleiben, ohne Zuwachs
+        grund.update((sid, "fehlt") for sid in ids if self._gibt_es_nicht(sid))
+        ersatz = {q: wr for q, (sid, wr) in paare.items() if sid in grund and wr}
         if ersatz != self.ersatz:
-            _LOGGER.info("Netzzähler ohne Statistik, stattdessen Wechselrichter: %s", ersatz)
+            _LOGGER.info("Netzzähler nicht nutzbar, stattdessen Wechselrichter: %s", ersatz)
         self.ersatz = ersatz
+        self.ersatz_grund = {q: grund[sid] for q, (sid, _) in paare.items() if sid in grund}
+
+    def _gibt_es_nicht(self, entity_id: str) -> bool:
+        """Entität weder mit Zustand noch im Register; erst nach dem Start zu beurteilen."""
+        return (
+            self.hass.state is CoreState.running
+            and self.hass.states.get(entity_id) is None
+            and er.async_get(self.hass).async_get(entity_id) is None
+        )
+
+    def herkunft(self) -> list[dict[str, Any]]:
+        """Woher jede Menge der Bilanz gerade kommt, fürs Panel und die Attribute der Sensoren.
+
+        ``quelle``: „wechselrichter“ oder „zaehler“ (ein gewählter eigener Zähler). ``ersatz``:
+        Der gewählte Zähler (``gewaehlt``) ist nicht nutzbar (``grund``), der Wechselrichter gilt.
+        """
+        sources, gewaehlt = self.sources(), self._sources_gewaehlt()
+        out: list[dict[str, Any]] = []
+        for menge in QUELLEN:
+            if not (sid := sources.get(menge)):
+                continue
+            wr = menge == b.ERZEUGUNG or sid == sources.get(ERSATZ[menge])
+            out.append(
+                {
+                    "menge": menge,
+                    "quelle": "wechselrichter" if wr else "zaehler",
+                    "entity": sid,
+                    "ersatz": menge in self.ersatz,
+                    "gewaehlt": gewaehlt.get(menge),
+                    "grund": self.ersatz_grund.get(menge),
+                }
+            )
+        conf = self.conf
+        for menge, key in (
+            ("akku_laden", OPT_AKKU_LADEN),
+            ("akku_entladen", OPT_AKKU_ENTLADEN),
+            ("wallbox", OPT_WALLBOX),
+        ):
+            if sid := conf.get(key):
+                out.append(
+                    {
+                        "menge": menge,
+                        "quelle": "zaehler",
+                        "entity": sid,
+                        "ersatz": False,
+                        "gewaehlt": sid,
+                        "grund": "fehlt" if self._gibt_es_nicht(sid) else None,
+                    }
+                )
+        return out
+
+    def bilanz_entities(self) -> dict[str, str]:
+        """Eigene Bilanzsensoren für heute: „einspeisung_heute“ → Entität."""
+        entry_id = self.config_entry.entry_id
+        mengen = (b.NETZBEZUG, b.EINSPEISUNG, b.VERBRAUCH)
+        keys = [f"{m}_{b.HEUTE}" for m in mengen]
+        return {k: e for k in keys if (e := self.own_entity_id(f"{entry_id}_{k}"))}
 
     async def _async_ohne_statistik(self, ids: list[str]) -> list[str]:
         """Gewählte Zähler, zu denen es keine Statistik mit Summe gibt."""
@@ -513,6 +576,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             ),
             "vorjahr": vorjahr,
             "ersatz": dict(self.ersatz),
+            "ersatz_grund": dict(self.ersatz_grund),
             "ohne_statistik": await self._async_ohne_statistik(gewaehlt),
             "monate": monate,
         }

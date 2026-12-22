@@ -43,7 +43,7 @@ Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
 
 Gelesen wird alle 10 Sekunden in vier Blöcken (1028, 1156, 1412–1417, 1668–1683). uint32: hohes Wort zuerst.
 
-Schutz der Zähler: Ein Zähler darf nur steigen. Ein Lesefehler (0 oder Sprung nach unten) würde in der Statistik als Rücksetzen gelten und danach den ganzen Stand noch einmal zählen; Solar verwirft ihn. Die Tageszähler setzt der Wechselrichter um Mitternacht zurück; das nimmt Solar zwischen 23 und 2 Uhr an.
+Schutz der Zähler: Ein Zähler darf nur steigen. Ein Lesefehler (0 oder Sprung nach unten) würde in der Statistik als Rücksetzen gelten und danach den ganzen Stand noch einmal zählen; Solar verwirft ihn, auch wenn der Zähler dazwischen kurz nicht erreichbar war. Gesamtzähler: 0 und Stände über 1 Mio. kWh gelten nie, höchstens 40 kW Anstieg seit dem letzten guten Stand (plus 1 kWh). Bleibt ein abgelehnter Stand 10 Minuten lang stimmig, gilt er doch (etwa nach einem Tausch des Geräts). Die Tageszähler setzt der Wechselrichter um Mitternacht zurück; das nimmt Solar zwischen 23 und 2 Uhr an.
 
 ### Ohne Modbus
 
@@ -92,7 +92,7 @@ Gab es davor noch einen anderen Zähler (beim Nutzer `sensor.zp2es006n8c514_insg
 | Anschluss | Summen so verschoben, dass die letzte alte Stunde bei der ersten Summe des Ziels endet; die Stunde des Wechsels zählt nicht |
 | danach | im Energie-Dashboard nur noch das Ziel eintragen; die alte Statistik bleibt und lässt sich unter Entwicklerwerkzeuge → Statistik löschen |
 
-Zweimal ausführen schadet nicht (beim zweiten Mal liegt nichts mehr davor). Schreibt in die Datenbank: vorher ein Backup.
+Zweimal ausführen schadet nicht (beim zweiten Mal liegt nichts mehr davor). Die erste Stunde beginnt bei 0, damit das Energie-Dashboard den Anfangsstand nicht als Verbrauch zeigt; bei früher angehängten Statistiken holt das „Zählerstatistik reparieren“ nach. Schreibt in die Datenbank: vorher ein Backup.
 
 ### Zählerstatistik reparieren
 
@@ -114,11 +114,13 @@ Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tag
 
 | Reiter | Inhalt |
 |---|---|
-| Jetzt | Satz zur Lage, Kacheln je Optimierer (W, V oder A), „Anordnen“ wie auf dem Dach, Zeitleiste über den Tag zum Wischen, Kennwerte |
+| Jetzt | Satz zur Lage, Kacheln je Optimierer (W, V oder A), „Anordnen“ wie auf dem Dach, Zeitleiste über den Tag zum Wischen, Kennwerte, „Woher die Werte kommen“ (je Größe Netzzähler oder Wechselrichter, mit Entität und Grund für einen Ersatz) |
 | Verlauf | Anlage (Wechselrichter gegen Summe der Optimierer, Spannung, Strom) oder einzelne Paneele, 24 h, 48 h, 7 Tage |
 | Vergleich | Wechselrichter und Optimierer je String, Ertrag je Paneel gegen den Median |
 | Auswertung | Befunde der letzten 7 Tage, CSV-Export (4 Tabellen) |
 | Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Vergleich mit dem Vorjahr, Stromkosten mit und ohne PV, Anteile von Akku und Wallbox, Tabelle je Jahr (Erzeugung, je kWp, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
+
+Ablesen in den Diagrammen: Ein Tipp zeigt die Werte und lässt sie stehen, waagrecht wischen verschiebt, ein Tipp auf dieselbe Stelle schließt. Mit der Maus folgt die Ablesung dem Zeiger.
 
 Rechnungen im Reiter Ertrag (je Preisabschnitt mit dem Preis, der damals galt):
 
@@ -164,6 +166,8 @@ Am Gerät „Wechselrichter“ (nur mit Modbus): die Register oben.
 ### Bilanz
 
 Aus der Langzeitstatistik der Gesamtzähler, alle 5 Minuten neu abgefragt, dazwischen um den Zuwachs der Zähler ergänzt. Innerhalb eines Zeitraums steigen die Zähler nur. Zeiträume: heute (ab 0 Uhr), Monat (ab dem 1.), Jahr (ab 1. Januar).
+
+Bezug und Einspeisung kommen vom Netzzähler. Der Zähler des Wechselrichters springt nur ein, wenn beim Netzzähler die Entität fehlt oder für den Zeitraum keine Statistik da ist. Welche Quelle gilt, steht im Panel unter „Woher die Werte kommen“ und an jedem Bilanzsensor in den Attributen `quelle` und `zaehler`.
 
 | Entität | Rechnung | Quelle | Zeiträume |
 |---|---|---|---|
@@ -227,4 +231,4 @@ python dev/ha_sandbox.py /tmp/ha-shots
 
 ## Stand
 
-Version 0.3.2. 53 Python-Tests und 24 Node-Tests.
+Version 0.3.3. 58 Python-Tests und 27 Node-Tests.

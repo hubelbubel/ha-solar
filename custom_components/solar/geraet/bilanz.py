@@ -282,7 +282,8 @@ def ausreisser(rows: Sequence[Mapping[str, Any]], max_pro_stunde: float) -> list
     Kurze Lesefehler (Zählerstand 0 oder Unsinn) wertet Home Assistant als Zählerwechsel
     und bucht beim Zurückspringen den ganzen Zählerstand als Zuwachs. Unmöglich ist ein
     Zuwachs unter 0 oder über ``max_pro_stunde``. Solche Stunden bekommen den Zuwachs aus
-    dem Zählerstand seit dem letzten glaubwürdigen Stand, wenn der passt, sonst 0.
+    dem Zählerstand seit dem letzten glaubwürdigen Stand, wenn der passt, sonst 0. Auch eine
+    Reihe, die nicht bei 0 anfängt (nach dem Anhängen älterer Zähler), wird gefunden.
     """
     out: list[Ausreisser] = []
     prev_sum: float | None = None
@@ -294,6 +295,9 @@ def ausreisser(rows: Sequence[Mapping[str, Any]], max_pro_stunde: float) -> list
         state = row.get("state")
         if prev_sum is None:
             prev_sum, stand = summe, state
+            # Vor der ersten Stunde gibt es nichts; ihre Summe zeigt das Dashboard als Verbrauch
+            if not 0 <= summe <= max_pro_stunde:
+                out.append(Ausreisser(row["start"], round(summe, 3), 0.0))
             continue
         zuwachs = summe - prev_sum
         prev_sum = summe

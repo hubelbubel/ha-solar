@@ -919,6 +919,113 @@ export function tabFromQuery(search) {
 
 /* ---------------------------------------------------------------- Ertrag */
 
+const settingsPath = () => `/config/integrations/integration/${DOMAIN}`;
+
+const MENGEN = {
+  erzeugung: "Erzeugung", netzbezug: "Netzbezug", einspeisung: "Einspeisung",
+  akku_laden: "Akku laden", akku_entladen: "Akku entladen", wallbox: "Wallbox",
+};
+
+/**
+ * Zeilen „Woher die Werte kommen“ aus der Antwort von solar/config:
+ * [{ menge, quelle, entity, warn }]. warn sagt, warum ein gewählter Zähler gerade nicht gilt.
+ */
+export function herkunftZeilen(herkunft) {
+  return (herkunft || []).map((z) => {
+    const netz = z.menge === "netzbezug" || z.menge === "einspeisung";
+    const warn = z.grund === "fehlt" ? `${z.gewaehlt} gibt es nicht, vermutlich umbenannt.`
+      : z.grund === "ohne_statistik" ? `${z.gewaehlt} hat keine Zählerstatistik.` : "";
+    return {
+      menge: MENGEN[z.menge] || z.menge,
+      quelle: z.quelle === "wechselrichter" ? (z.ersatz ? "Wechselrichter (Ersatz)" : "Wechselrichter")
+        : netz ? "Netzzähler" : "eigener Zähler",
+      entity: z.entity,
+      warn,
+    };
+  });
+}
+
+/** Kurzer Zusatz an einer Kachel: „Netzzähler“ oder „Wechselrichter“; leer, wenn unbekannt. */
+export function quelleVon(herkunft, menge) {
+  const z = (herkunft || []).find((x) => x.menge === menge);
+  return !z ? "" : z.quelle === "wechselrichter" ? "Wechselrichter" : "Netzzähler";
+}
+
+/**
+ * Eigenverbrauch und Verbrauch eines Tages aus Erzeugung, Bezug und Einspeisung in kWh.
+ * Verbrauch = Erzeugung − Einspeisung + Bezug (Haus und Akku, whole: true); fehlt etwas davon,
+ * gilt der Hausverbrauch, den der Wechselrichter zählt (load).
+ */
+export function tagesBilanz({ pv, imp, exp, load }) {
+  const known = isNum(pv) && isNum(exp);
+  const own = known ? Math.max(0, pv - exp) : null;
+  const whole = known && isNum(imp);
+  return { selfUse: known && pv > 0 ? clamp01(own / pv) : null, use: whole ? own + imp : load ?? null, whole };
+}
+
+/** So weit darf ein zweiter Tipp neben der Ablesung liegen, damit er sie schließt (Pixel). */
+export const TAP_CLOSE_PX = 14;
+/** Höhe des Kopfs, unter dem das Kästchen der Ablesung sichtbar bleiben soll (Pixel). */
+const READOUT_HEAD_PX = 72;
+
+/**
+ * Ablesung in Diagrammen. Maus: Sie folgt dem Zeiger und geht beim Verlassen weg. Finger: Ein Tipp
+ * zeigt sie, und sie bleibt stehen; waagrecht wischen verschiebt sie, ein Tipp auf dieselbe Stelle
+ * oder neben das Diagramm schließt sie. Nach dem Neuzeichnen steht sie wieder an derselben Uhrzeit.
+ * g: { n, t0, step } Raster; at(px): Raster an dieser Stelle oder null; x(i): Mitte des Rasters in px;
+ * show(i) zeichnet und liefert false, wenn es dort nichts gibt; hide() blendet aus. tip: das Kästchen
+ * mit den Werten; es rückt auf die Höhe des Fingers und in den sichtbaren Teil hoher Diagramme.
+ */
+export function bindReadout(host, { g, at, x, show, hide, tip = null }) {
+  const px = (ev) => ev.clientX - host.getBoundingClientRect().left;
+  const place = () => {
+    if (!tip) return;
+    const rect = host.getBoundingClientRect();
+    const top = Math.max(4, READOUT_HEAD_PX - rect.top);
+    const wish = isNum(host.readoutY) ? host.readoutY - tip.offsetHeight / 2 : top;
+    tip.style.top = `${Math.max(top, Math.min(wish, rect.height - tip.offsetHeight))}px`;
+  };
+  const close = () => { host.readoutAt = null; host.readoutY = null; hide(); };
+  const open = (i, keep) => {
+    if (i === null || show(i) === false) { close(); return; }
+    host.readoutAt = keep ? g.t0 + (i + 0.5) * g.step : null;
+    place();
+  };
+  let press = null;
+  host.onpointerdown = (ev) => {
+    if (ev.pointerType === "mouse") { open(at(px(ev)), false); return; }
+    press = { x: px(ev), y: ev.clientY - host.getBoundingClientRect().top, moved: false };
+  };
+  host.onpointermove = (ev) => {
+    if (ev.pointerType === "mouse") { open(at(px(ev)), false); return; }
+    if (!press) return;
+    if (Math.abs(px(ev) - press.x) > 8) press.moved = true;
+    if (!press.moved || at(px(ev)) === null) return;
+    host.readoutY = press.y;
+    open(at(px(ev)), true);
+  };
+  host.onpointerup = (ev) => {
+    if (ev.pointerType === "mouse" || !press) return;
+    const tapped = !press.moved;
+    press = null;
+    if (!tapped) return;
+    const i = at(px(ev));
+    const shown = isNum(host.readoutAt) ? Math.floor((host.readoutAt - g.t0) / g.step) : null;
+    if (i === null || (shown !== null && (shown === i || Math.abs(x(shown) - px(ev)) <= TAP_CLOSE_PX))) close();
+    else {
+      host.readoutY = ev.clientY - host.getBoundingClientRect().top;
+      open(i, true);
+    }
+  };
+  host.onpointercancel = () => { press = null; };
+  host.onpointerleave = (ev) => { if (ev.pointerType === "mouse") close(); };
+  if (isNum(host.readoutAt)) {
+    const i = Math.floor((host.readoutAt - g.t0) / g.step);
+    if (i >= 0 && i < g.n) open(i, true);
+    else close();
+  }
+}
+
 const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
 /** Betrag in Euro, deutsch; ab 1.000 € ohne Cent. */
@@ -1080,6 +1187,11 @@ h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .headline { margin: 2px 0 8px; font-size: 30px; line-height: 1.16; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
 .headline em { font-style: normal; color: var(--ds-gold-text); }
 .reason { margin: 0; color: var(--ink-2); font-size: 16px; max-width: 46em; }
+.src { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 18px; margin: 0; }
+.src dt { color: var(--ink-2); }
+.src dd { margin: 0; }
+.src small { display: block; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.src small.warn { color: var(--ds-error); }
 .note { margin: 12px 0 0; padding: 12px 14px; border-radius: var(--ds-radius-s); background: color-mix(in srgb, var(--ds-info) 13%, transparent); font-size: 14px; max-width: 46em; }
 .note.error { background: color-mix(in srgb, var(--ds-error) 13%, transparent); }
 .note a { color: inherit; font-weight: 600; }
@@ -1127,7 +1239,7 @@ button.info[aria-expanded="true"] { background: var(--ds-gold); border-color: va
 .s-p5 { color: var(--p5); stroke: var(--p5); } .s-p6 { color: var(--p6); stroke: var(--p6); }
 .s-p7 { color: var(--p7); stroke: var(--p7); }
 .k-pv { background: var(--c-pv); } .k-warn { background: var(--c-warn); }
-.plots { position: relative; }
+.plots, .money-read { position: relative; touch-action: pan-y; }
 .plots.loading svg { opacity: 0.45; }
 .plots svg { display: block; width: 100%; overflow: visible; }
 .plots .grid { stroke: var(--rule); stroke-width: 1; }
@@ -1639,9 +1751,12 @@ class SolarPanel extends HTMLElement {
   /** Tageswerte der Zähler (Erzeugung, Hausverbrauch, Bezug, Einspeisung) an einem früheren Tag, in kWh. */
   async _pvCounters(day) {
     const cfg = this._cfg.entities;
+    const from = (menge) => this._cfg.herkunft?.find((z) => z.menge === menge)?.entity;
     const ids = {
-      pv: cfg.ent_pv_energy_total || cfg.ent_pv_energy_today, load: cfg.ent_load_energy_total || cfg.ent_load_energy_today,
-      imp: cfg.ent_import_energy_total || cfg.ent_import_energy_today, exp: cfg.ent_export_energy_total || cfg.ent_export_energy_today,
+      pv: from("erzeugung") || cfg.ent_pv_energy_total || cfg.ent_pv_energy_today,
+      load: cfg.ent_load_energy_total || cfg.ent_load_energy_today,
+      imp: from("netzbezug") || cfg.ent_import_energy_total || cfg.ent_import_energy_today,
+      exp: from("einspeisung") || cfg.ent_export_energy_total || cfg.ent_export_energy_today,
     };
     const list = [...new Set(Object.values(ids).filter(Boolean))];
     if (!list.length) return {};
@@ -1765,11 +1880,7 @@ class SolarPanel extends HTMLElement {
     const cross = h("div", { class: "cross" });
     const tip = h("div", { class: "tip" });
     host.replaceChildren(...nodes, cross, tip);
-    const leave = () => { cross.style.display = "none"; tip.style.display = "none"; };
-    const move = (ev) => {
-      const px = ev.clientX - host.getBoundingClientRect().left;
-      if (px < M.l || px > W - M.r) { leave(); return; }
-      const i = Math.min(g.n - 1, Math.max(0, Math.floor(((px - M.l) / iw) * g.n)));
+    const show = (i) => {
       const when = new Date(g.t0 + (i + 0.5) * g.step);
       cross.style.display = "block";
       cross.style.left = `${x(i)}px`;
@@ -1780,9 +1891,11 @@ class SolarPanel extends HTMLElement {
       const tw = tip.offsetWidth;
       tip.style.left = `${x(i) + 14 + tw > W ? Math.max(0, x(i) - 14 - tw) : x(i) + 14}px`;
     };
-    host.onpointermove = move;
-    host.onpointerdown = move;
-    host.onpointerleave = leave;
+    bindReadout(host, {
+      g, x, show,
+      at: (px) => (px < M.l || px > W - M.r ? null : Math.min(g.n - 1, Math.floor(((px - M.l) / iw) * g.n))),
+      tip, hide: () => { cross.style.display = "none"; tip.style.display = "none"; },
+    });
   }
 
   /* ---------------------------------------------------------------- PV */
@@ -1866,7 +1979,8 @@ class SolarPanel extends HTMLElement {
         ($.vTilesWrap = h("section", { hidden: true },
           h("div", { class: "sheet-head" }, $.vTilesHead, $.vTileMetric, $.vResetBtn, $.vArrangeBtn),
           $.vArrangeNote, $.vTiles, $.vDay)),
-        ($.vFactsSec = h("section", { class: "by-day" }, $.vFacts))),
+        ($.vFactsSec = h("section", { class: "by-day" }, $.vFacts)),
+        ($.vSrcSec = h("section", { hidden: true }, h("h2", {}, "Woher die Werte kommen"), $.vSrc = h("div", {})))),
       history: h("main", { hidden: true },
         ($.vSheet = h("section", { class: "by-day" },
           h("div", { class: "sheet-head" }, h("h2", {}, "Verlauf"), $.vViews, $.vRanges), $.vPick, $.vPlots))),
@@ -1968,8 +2082,8 @@ class SolarPanel extends HTMLElement {
       freq: this._num(cfg.ent_grid_frequency),
       pvToday: this._num(cfg.ent_pv_energy_today, "energy"),
       loadToday: this._num(cfg.ent_load_energy_today, "energy"),
-      impToday: this._num(cfg.ent_import_energy_today, "energy"),
-      expToday: this._num(cfg.ent_export_energy_today, "energy"),
+      impToday: this._num(this._cfg.bilanz?.netzbezug_heute || cfg.ent_import_energy_today, "energy"),
+      expToday: this._num(this._cfg.bilanz?.einspeisung_heute || cfg.ent_export_energy_today, "energy"),
     };
   }
 
@@ -2245,21 +2359,15 @@ class SolarPanel extends HTMLElement {
     }
     const peak = pvDay?.peak;
     if (peak) items.push([`Spitze ${w}`, fmtKw(peak.w), `um ${tfTime.format(new Date(peak.t))} Uhr`]);
-    if (past) {
-      // die Tageszähler des Wechselrichters zeigen nur heute; für frühere Tage gilt die Strombilanz desselben Tages
-      // die Tageszähler zeigen nur heute; für frühere Tage gilt ihr Zuwachs aus der Langzeitstatistik
-      const c = this._pvPast?.day === this._pv48.day ? this._pvPast : null;
-      const t = c ? {
-        exp: c.exp, imp: c.imp, cons: c.load,
-        selfUse: isNum(c.pv) && isNum(c.exp) && c.pv > 0 ? clamp01((c.pv - c.exp) / c.pv) : null,
-      } : null;
-      if (t && t.selfUse !== null) items.push(["Eigenverbrauch", fmtPct(t.selfUse), `${fmtKwh(t.exp)} eingespeist`]);
-      if (isNum(t?.cons)) items.push([`Hausverbrauch ${w}`, fmtKwh(t.cons), isNum(t.imp) ? `${fmtKwh(t.imp)} aus dem Netz` : ""]);
-    } else {
-      if (isNum(v.pvToday) && isNum(v.expToday) && v.pvToday > 0) {
-        items.push(["Eigenverbrauch", fmtPct(clamp01((v.pvToday - v.expToday) / v.pvToday)), `${fmtKwh(v.expToday)} eingespeist`]);
-      }
-      if (isNum(v.loadToday)) items.push(["Hausverbrauch heute", fmtKwh(v.loadToday), isNum(v.impToday) ? `${fmtKwh(v.impToday)} aus dem Netz` : ""]);
+    // die Tageszähler zeigen nur heute; für frühere Tage gilt ihr Zuwachs aus der Langzeitstatistik
+    const c = past ? (this._pvPast?.day === this._pv48.day ? this._pvPast : {})
+      : { pv: v.pvToday, imp: v.impToday, exp: v.expToday, load: v.loadToday };
+    const bil = tagesBilanz(c);
+    const src = (menge) => ` (${quelleVon(this._cfg.herkunft, menge) || "Wechselrichter"})`;
+    if (bil.selfUse !== null) items.push(["Eigenverbrauch", fmtPct(bil.selfUse), `${fmtKwh(c.exp)} eingespeist${src("einspeisung")}`]);
+    if (isNum(bil.use)) {
+      const net = isNum(c.imp) ? `${fmtKwh(c.imp)} aus dem Netz${src("netzbezug")}` : "";
+      items.push([bil.whole ? `Verbrauch ${w}` : `Hausverbrauch ${w}`, fmtKwh(bil.use), net]);
     }
     for (const m of v.mppt.filter((x) => x.configured)) {
       const value = [isNum(m.v) && `${nf0.format(m.v)} V`, isNum(m.i) && `${nf1.format(m.i)} A`].filter(Boolean).join(" · ") || fmtW(m.p);
@@ -2272,11 +2380,32 @@ class SolarPanel extends HTMLElement {
       items.push(["Optimierer", `${v.panels.filter((p) => p.power > 0).length} von ${v.panels.length}`,
         temps.length ? `melden sich, bis ${fmtC(Math.max(...temps))}` : "melden sich"]);
     }
+    this._renderHerkunft(settingsPath());
     $.vFacts.replaceChildren(...items.map(([label, value, hint]) =>
       h("div", {}, h("dt", {}, label), h("dd", {}, value, hint ? h("small", {}, hint) : null))));
 
     if (hasTigo && this._pvHasInverter()) this._renderPvCompare(v);
     if (hasTigo) this._renderPvRank(v);
+  }
+
+  /** Welche Menge von welchem Gerät kommt, und ob ein gewählter Zähler gerade nicht gilt. */
+  _renderHerkunft(href) {
+    const { $ } = this;
+    const rows = herkunftZeilen(this._cfg?.herkunft);
+    $.vSrcSec.hidden = !rows.length;
+    if (!rows.length) return;
+    const nav = (ev) => {
+      ev.preventDefault();
+      history.pushState(null, "", href);
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    };
+    $.vSrc.replaceChildren(
+      h("dl", { class: "src" }, rows.flatMap((z) => [
+        h("dt", {}, z.menge),
+        h("dd", {}, h("b", {}, z.quelle), h("small", {}, z.entity), z.warn ? h("small", { class: "warn" }, z.warn) : null)])),
+      ...(rows.some((z) => z.warn) ? [h("p", { class: "note error" },
+        "Ein gewählter Zähler ist nicht nutzbar. Bitte neu wählen. ", h("a", { href, onclick: nav }, "Öffnen"))] : []),
+      h("p", { class: "foot" }, "Gilt für heute, frühere Tage, die Bilanzsensoren und den Ertrag. Leistung, Spannung und Strom kommen immer vom Wechselrichter oder von den Optimierern. Bezug und Einspeisung zählt der Wechselrichter auch selbst; damit rechnet Solar nur, wo der Netzzähler nicht nutzbar ist oder für einen früheren Zeitraum keine Werte hat. Verbrauch = Erzeugung − Einspeisung + Bezug, also Haus und Laden des Akkus."));
   }
 
   /**
@@ -2561,6 +2690,7 @@ class SolarPanel extends HTMLElement {
     // die Zeitleiste braucht die Messgröße der Kacheln, auch wenn der Verlauf etwas anderes zeigt
     const tile = this._pvTileMetric !== "power" ? [this._pvTileMetric] : [];
     try {
+      this._cfg = this._snap = await this._hass.callWS({ type: `${DOMAIN}/config` }); // Herkunft kann wechseln
       const set = await this._pvSet(48, 300e3, "5minute", [...new Set([...metrics, ...tile])], day);
       const week = this._pvRange === 168 ? await this._pvSet(168, 3600e3, "hour", metrics, day) : null;
       const past = day === null ? null : { day, ...(await this._pvCounters(day)) };
@@ -3005,7 +3135,7 @@ class SolarPanel extends HTMLElement {
     const ersatz = Object.entries(e.ersatz || {});
     if (ersatz.length) {
       nodes.push(h("p", { class: "note" },
-        `Der Netzzähler hat keine Statistik (meist fehlt dem Sensor die Einheit kWh oder state_class „total_increasing“). Solar rechnet deshalb ${ersatz.map(([q]) => (q === "einspeisung" ? "Einspeisung" : "Netzbezug")).join(" und ")} mit den Zählern des Wechselrichters.`));
+        `${Object.values(e.ersatz_grund || {}).includes("fehlt") ? "Den gewählten Netzzähler gibt es nicht, vermutlich wurde er umbenannt; bitte neu wählen." : "Der Netzzähler hat keine Statistik (meist fehlt dem Sensor die Einheit kWh oder state_class „total_increasing“)."} Solar rechnet deshalb ${ersatz.map(([q]) => (q === "einspeisung" ? "Einspeisung" : "Netzbezug")).join(" und ")} mit den Zählern des Wechselrichters.`));
     }
     if ((e.ohne_statistik || []).length) {
       nodes.push(h("p", { class: "note error" },
@@ -3040,6 +3170,38 @@ class SolarPanel extends HTMLElement {
     this.$.mBody.replaceChildren(...nodes);
   }
 
+  /**
+   * Hülle mit Ablesung um ein Diagramm im Ertrag. x(i) und at(px) rechnen in der Breite W der
+   * Zeichnung; lines(i) liefert [Überschrift, [[Name, Wert]]]. Nach dem Neuzeichnen bleibt sie stehen.
+   */
+  _moneyRead(key, svg, n, W, { x, at, lines }) {
+    const cross = h("div", { class: "cross" });
+    const tip = h("div", { class: "tip" });
+    const host = h("div", { class: "money-read" }, svg, cross, tip);
+    const scale = () => (host.clientWidth || W) / W;
+    const before = (this._moneyHosts ??= {})[key];
+    host.readoutAt = before?.readoutAt ?? null;
+    host.readoutY = before?.readoutY ?? null;
+    this._moneyHosts[key] = host;
+    // erst messen, wenn das Diagramm im Dokument steht
+    requestAnimationFrame(() => bindReadout(host, {
+      g: { n, t0: 0, step: 1 }, tip, x: (i) => x(i) * scale(), at: (px) => at(px / scale()),
+      show: (i) => {
+        const [when, rows] = lines(i);
+        const left = x(i) * scale();
+        cross.style.display = "block";
+        cross.style.left = `${left}px`;
+        tip.replaceChildren(h("div", { class: "when" }, when),
+          ...rows.map(([name, value]) => h("div", { class: "line" }, h("span", {}, name), h("b", {}, value))));
+        tip.style.display = "block";
+        const tw = tip.offsetWidth;
+        tip.style.left = `${left + 14 + tw > host.clientWidth ? Math.max(0, left - 14 - tw) : left + 14}px`;
+      },
+      hide: () => { cross.style.display = "none"; tip.style.display = "none"; },
+    }));
+    return host;
+  }
+
   _vorjahrPlot(reihe) {
     const W = Math.max(300, Math.min(1000, (this.$.mBody.clientWidth || 640) - 44)), H = 170, L = 46, R = 8, T = 10, B = 24;
     const max = Math.max(1, ...reihe.flatMap((r) => [r.kwh ?? 0, r.vorjahr ?? 0])) * 1.1;
@@ -3058,7 +3220,18 @@ class SolarPanel extends HTMLElement {
       const mo = Number(r.monat.slice(5));
       if (slot >= 22 || i % 2 === 0) svg.append(s("text", { class: "tick", x: cx, y: H - 6, "text-anchor": "middle" }, MONATE[mo - 1].slice(0, 3)));
     });
-    return h("div", { class: "money-plot" }, svg,
+    const read = this._moneyRead("vorjahr", svg, reihe.length, W, {
+      x: (i) => L + slot * (i + 0.5),
+      at: (px) => (px < L || px > W - R ? null : Math.min(reihe.length - 1, Math.floor((px - L) / slot))),
+      lines: (i) => {
+        const m = reihe[i];
+        const kwh = (v) => (v === null ? "–" : `${Math.round(v).toLocaleString("de-DE")} kWh`);
+        const d = prozentDiff(m.kwh, m.vorjahr);
+        return [fmtMonat(m.monat), [["dieses Jahr", kwh(m.kwh)], ["Vorjahr", kwh(m.vorjahr)],
+          ...(d === null ? [] : [["Unterschied", `${d > 0 ? "+" : ""}${d} %`]])]];
+      },
+    });
+    return h("div", { class: "money-plot" }, read,
       h("p", { class: "plot-title" }, h("span", { class: "key nj" }, "dieses Jahr"), h("span", { class: "key vj" }, "Vorjahr"), "Erzeugung je Monat in kWh"));
   }
 
@@ -3100,7 +3273,14 @@ class SolarPanel extends HTMLElement {
       }
     }
     svg.append(s("circle", { class: "dot", cx: lx, cy: ly, r: 4 }));
-    return h("div", { class: "money-plot" }, svg,
+    const at = (i) => x(monatIndex(kurve[i].monat) + 1);
+    const read = this._moneyRead("kurve", svg, kurve.length, W, {
+      x: at,
+      at: (px) => (px < L || px > W - R ? null // rechts vom letzten Monat: der letzte
+        : kurve.reduce((best, _k, i) => (Math.abs(at(i) - px) < Math.abs(at(best) - px) ? i : best), 0)),
+      lines: (i) => [fmtMonat(kurve[i].monat), [["im Monat", fmtEuro(kurve[i].euro)], ["insgesamt", fmtEuro(kurve[i].kum)]]],
+    });
+    return h("div", { class: "money-plot" }, read,
       h("p", { class: "foot" }, "Linie: Ersparnis aufaddiert, je Monat mit den Preisen, die damals galten. Gestrichelt: Prognose bis zur Amortisation."));
   }
 

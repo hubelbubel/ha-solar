@@ -359,3 +359,38 @@ test("Ertrag: Summen, je kWp und Vorjahresmonate", () => {
   assert.equal(m.prozentDiff(1320, 1200), 10);
   assert.equal(m.prozentDiff(5, null), null);
 });
+
+test("herkunftZeilen nennt das Gerät und warum ein Zähler nicht gilt", () => {
+  const rows = m.herkunftZeilen([
+    { menge: "erzeugung", quelle: "wechselrichter", entity: "sensor.a", ersatz: false, grund: null },
+    { menge: "netzbezug", quelle: "zaehler", entity: "sensor.netz", ersatz: false, grund: null },
+    { menge: "einspeisung", quelle: "wechselrichter", entity: "sensor.b", ersatz: true, gewaehlt: "sensor.alt", grund: "fehlt" },
+    { menge: "wallbox", quelle: "zaehler", entity: "sensor.go_e", ersatz: false, grund: null },
+  ]);
+  assert.deepEqual(rows.map((z) => z.quelle), ["Wechselrichter", "Netzzähler", "Wechselrichter (Ersatz)", "eigener Zähler"]);
+  assert.equal(rows[2].warn, "sensor.alt gibt es nicht, vermutlich umbenannt.");
+  assert.deepEqual(m.herkunftZeilen(undefined), []);
+  assert.equal(m.quelleVon([{ menge: "netzbezug", quelle: "zaehler" }], "netzbezug"), "Netzzähler");
+});
+
+test("tagesBilanz: Verbrauch aus Erzeugung, Einspeisung und Bezug", () => {
+  assert.deepEqual(m.tagesBilanz({ pv: 10, exp: 4, imp: 2, load: 99 }), { selfUse: 0.6, use: 8, whole: true });
+  assert.deepEqual(m.tagesBilanz({ pv: 0, exp: 0, imp: 5, load: 4 }), { selfUse: null, use: 5, whole: true });
+  assert.deepEqual(m.tagesBilanz({ pv: 10, exp: null, imp: 2, load: 7 }), { selfUse: null, use: 7, whole: false });
+  assert.deepEqual(m.tagesBilanz({}), { selfUse: null, use: null, whole: false });
+});
+
+test("Ablesung: ein Tipp zeigt sie, sie bleibt stehen, der zweite Tipp schließt", () => {
+  const log = [];
+  const host = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  m.bindReadout(host, {
+    g: { n: 10, t0: 0, step: 1 }, at: (px) => Math.floor(px / 30), x: (i) => (i + 0.5) * 30,
+    show: (i) => { log.push(i); }, hide: () => { log.push("zu"); },
+  });
+  const tap = (x) => ["pointerdown", "pointerup", "pointerleave"].forEach((type) =>
+    host[`on${type}`]({ clientX: x, clientY: 10, pointerType: "touch" }));
+  tap(100);
+  assert.deepEqual(log, [3]);
+  tap(100);
+  assert.deepEqual(log, [3, "zu"]);
+});

@@ -325,7 +325,13 @@ class SolarOptionsFlow(OptionsFlowWithReload):
                     ab = datetime(
                         tag.year, tag.month, tag.day, tzinfo=dt_util.get_default_time_zone()
                     )
-                anzahl = await async_anhaengen(self.hass, quelle, ziel, ab)
+                anzahl = 0
+                try:
+                    anzahl = await async_anhaengen(self.hass, quelle, ziel, ab)
+                    if not anzahl:
+                        errors["base"] = "nichts_davor"
+                except DatenbankBeschaeftigt:
+                    errors["base"] = "beschaeftigt"
                 if anzahl:
                     return self.async_abort(
                         reason="angehaengt",
@@ -335,7 +341,6 @@ class SolarOptionsFlow(OptionsFlowWithReload):
                             "ziel": ziel,
                         },
                     )
-                errors["base"] = "nichts_davor"
         default_ziel = next((z for z in ziele if z.endswith("erzeugung_gesamt")), ziele[0])
         quellen = await async_kandidaten(self.hass, "")
         schema = probatio.Schema(

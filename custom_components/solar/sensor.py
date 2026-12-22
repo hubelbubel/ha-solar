@@ -201,7 +201,32 @@ class BilanzSensor(SolarEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         start = self.coordinator.data.starts.get(self._period)
-        return {"seit": start.isoformat() if start else None}
+        return {
+            "seit": start.isoformat() if start else None,
+            **quellen_text(self._key.rsplit("_", 1)[0], self.coordinator.herkunft()),
+        }
+
+
+def quellen_text(menge: str, herkunft: list[dict[str, Any]]) -> dict[str, Any]:
+    """Attribute ``quelle`` (Text) und ``zaehler`` (Entitäten), aus denen eine Menge entsteht."""
+    noetig = {
+        b.EIGENVERBRAUCH: (b.ERZEUGUNG, b.EINSPEISUNG),
+        b.QUOTE: (b.ERZEUGUNG, b.EINSPEISUNG),
+        b.AUTARKIE: (b.ERZEUGUNG, b.EINSPEISUNG, b.NETZBEZUG),
+        b.VERBRAUCH: (b.ERZEUGUNG, b.EINSPEISUNG, b.NETZBEZUG),
+    }.get(menge, (menge,))
+    zeilen = [z for z in herkunft if z["menge"] in noetig]
+    namen = {
+        "Wechselrichter, weil der Netzzähler nicht nutzbar ist"
+        if z["ersatz"]
+        else "Wechselrichter"
+        if z["quelle"] == "wechselrichter"
+        else "Netzzähler"
+        for z in zeilen
+    }
+    if len(namen) > 1 and any("weil" in n for n in namen):
+        namen.discard("Wechselrichter")
+    return {"quelle": " und ".join(sorted(namen)) or None, "zaehler": [z["entity"] for z in zeilen]}
 
 
 class ErsparnisSensor(SolarEntity, SensorEntity):
