@@ -131,7 +131,11 @@ async def test_entladen_entfernt_das_panel(hass: HomeAssistant, loaded: MockConf
 
 async def test_diagnose(hass: HomeAssistant, loaded: MockConfigEntry, hass_client: Any) -> None:
     result = await get_diagnostics_for_config_entry(hass, hass_client, loaded)
+    assert not [k for k, v in result.items() if isinstance(v, dict) and "fehler" in v]
     assert result["entities"]["ent_pv_power"] == "sensor.pv_power"
     assert result["status"]["key"] == "am_netz"
-    assert result["states"]["sensor.pv_power"] == ["3120", "W"]
+    gewaehlt = {e["entity_id"]: e for e in result["gewaehlte_entitaeten"]}
+    assert gewaehlt["sensor.pv_power"]["zustand"] == "3120"
+    assert gewaehlt["sensor.pv_power"]["einheit"] == "W"
+    assert "monate" in result["ertrag"]
     assert result["version"]

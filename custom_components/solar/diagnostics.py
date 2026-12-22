@@ -1,53 +1,64 @@
-"""Diagnose-Download: Auswahl, Optimierer, Werte des Wechselrichters, Bilanz und Bewertung."""
+"""Diagnose-Download: Optimierer, Wechselrichter mit Rohwerten, Bilanz, Ertrag und Bewertung."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_HOST, VERSION
+from .const import TIGO_DOMAIN, VERSION
 from .coordinator import SolarConfigEntry
+from .diagnose import async_diagnose
+from .geraet.azzurro import read_raw
 from .migration import altlasten
-
-TO_REDACT = {CONF_HOST}
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: SolarConfigEntry
 ) -> dict[str, Any]:
-    """Adresse des Wechselrichters geschwärzt, sonst Entitäts-IDs und Werte."""
-    coordinator = entry.runtime_data
-    data = coordinator.data
-    ids = list(coordinator.entities.values()) + [
-        ent for p in data.layout.get("panels", []) for ent in p["entities"].values()
-    ]
-    ids += [coordinator.conf[k] for k in ("ent_grid_import_total", "ent_grid_export_total")
-            if coordinator.conf.get(k)]  # fmt: skip
-    states = {}
-    for entity_id in ids:
-        state = hass.states.get(entity_id)
-        if state is not None:
-            states[entity_id] = [state.state, state.attributes.get("unit_of_measurement")]
-    ersparnis = data.ersparnis
-    return {
-        "version": VERSION,
-        "data": async_redact_data(dict(entry.data), TO_REDACT),
-        "options": dict(entry.options),
-        "entities": coordinator.entities,
-        "settings": coordinator.settings,
-        "grid": coordinator.grid,
-        "layout": data.layout,
-        "lage": asdict(data.lage),
-        "status": asdict(data.status) if data.status else None,
-        "modbus": {"ok": data.modbus_ok, "werte": data.werte},
-        "quellen_bilanz": coordinator.sources(),
-        "ersatz_ohne_statistik": coordinator.ersatz,
-        "herkunft": coordinator.herkunft(),
-        "bilanz": data.bilanz,
-        "ersparnis": asdict(ersparnis) if ersparnis else None,
-        "umzug_offen": [asdict(a) for a in altlasten(hass, entry)],
-        "states": states,
-    }
+    """Alles für Fragen zu Werten, Bilanz und Ersparnis; die Adresse ist geschwärzt."""
+
+    async def rohwerte() -> dict[int, int] | None:
+        unit = entry.runtime_data.unit
+        return None if unit is None else await read_raw(unit.read_holding_registers)
+
+    def quellen() -> list[str]:
+        coordinator = entry.runtime_data
+        paneele = coordinator.data.layout.get("panels", [])
+        return [
+            *coordinator.entities.values(),
+            *coordinator.sources().values(),
+            *(ent for p in paneele for ent in p["entities"].values()),
+        ]
+
+    return await async_diagnose(
+        hass,
+        entry,
+        VERSION,
+        {
+            "entities": lambda: entry.runtime_data.entities,
+            "settings": lambda: entry.runtime_data.settings,
+            "grid": lambda: entry.runtime_data.grid,
+            "layout": lambda: entry.runtime_data.data.layout,
+            "tigo": lambda: [
+                {"zustand": e.state, "options": dict(e.options)}
+                for e in hass.config_entries.async_entries(TIGO_DOMAIN)
+            ],
+            "lage": lambda: entry.runtime_data.data.lage,
+            "status": lambda: entry.runtime_data.data.status,
+            "modbus": lambda: {
+                "ok": entry.runtime_data.data.modbus_ok,
+                "werte": entry.runtime_data.data.werte,
+            },
+            "modbus_rohwerte": rohwerte,
+            "quellen_bilanz": lambda: entry.runtime_data.sources(),  # noqa: PLW0108
+            "ersatz_ohne_statistik": lambda: entry.runtime_data.ersatz,
+            "herkunft": lambda: entry.runtime_data.herkunft(),  # noqa: PLW0108
+            "bilanz": lambda: entry.runtime_data.data.bilanz,
+            "ersparnis": lambda: entry.runtime_data.data.ersparnis,
+            "ertrag": lambda: entry.runtime_data.async_ertrag(),  # noqa: PLW0108
+            "umzug_offen": lambda: altlasten(hass, entry),
+        },
+        quellen=quellen,
+        protokoll=("modbus", TIGO_DOMAIN),
+    )

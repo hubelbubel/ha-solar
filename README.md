@@ -229,6 +229,21 @@ python dev/brand.py
 python dev/ha_sandbox.py /tmp/ha-shots
 ```
 
+## Diagnose
+
+Die Diagnose-Datei (Einstellungen → Geräte & Dienste → Solar → ⋮ → Diagnose herunterladen) reicht für eine Fehlersuche ohne weitere Angaben:
+
+| Inhalt | Umfang |
+|---|---|
+| Solar | Rohwerte des Wechselrichters, Optimierer, Bilanz mit Herkunft, Ertrag je Monat |
+| Entitäten | eigene und gewählte mit Zustand, Attributen und Gerät; fehlende mit ähnlichen Namen |
+| Verlauf | 48 Stunden, Zahlen als Viertelstunden-Mittel, höchstens 80 Entitäten |
+| Statistik | Tageswerte der letzten 14 Tage |
+| Automationen, Skripte | die eine dieser Entitäten benutzen, mit Konfiguration |
+| Protokoll | Warnungen und Fehler seit dem Start von Home Assistant, höchstens 30 |
+
+Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standort. Vor dem Veröffentlichen, etwa in einem Issue, trotzdem durchsehen: Der Verlauf zeigt, wann jemand zu Hause war.
+
 ## Stand
 
-Version 0.3.3. 58 Python-Tests und 27 Node-Tests.
+Version 0.3.4. 58 Python-Tests und 27 Node-Tests.

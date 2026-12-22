@@ -242,11 +242,14 @@ async def test_diagnose_mit_modbus(
 ) -> None:
     await _setup(hass, modbus_entry)
     result = await get_diagnostics_for_config_entry(hass, hass_client, modbus_entry)
-    assert result["data"]["host"] == "**REDACTED**"
+    assert not [k for k, v in result.items() if isinstance(v, dict) and "fehler" in v]
+    assert result["entry"]["host"] == "**REDACTED**"
     assert result["modbus"]["ok"] is True
     assert result["modbus"]["werte"]["erzeugung_gesamt"] == 14210.3
     assert result["quellen_bilanz"]["erzeugung"] == "sensor.azzurro_erzeugung_gesamt"
+    assert result["modbus_rohwerte"]["1028"] == 2
     assert result["umzug_offen"] == []
+    assert "192.168.20.20" not in str(result)
 
 
 async def test_aeltere_statistik_anhaengen(

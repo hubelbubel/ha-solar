@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.3.4 – 22.12.2026
+
+- Die Diagnose-Datei reicht jetzt für eine Fehlersuche ohne Rückfragen: mit Rohwerten des Wechselrichters und der Ertragsrechnung je Monat.
+- Dazu gehören jetzt: alle eigenen und gewählten Entitäten mit Werten, der Verlauf der letzten 48 Stunden, Tageswerte der letzten 14 Tage, Automationen, die diese Entitäten benutzen, und Warnungen und Fehler aus dem Protokoll von Home Assistant.
+- Gewählte Entitäten, die es nicht mehr gibt, stehen mit ähnlich heißenden Vorschlägen darin.
+- Die Datei lässt sich auch herunterladen, wenn die Einrichtung gerade scheitert. Adressen, Zugangsdaten und Standort sind geschwärzt.
+
 ## 0.3.3 – 22.12.2026
 
 - Neu im Reiter „Jetzt“: „Woher die Werte kommen“ zeigt für Erzeugung, Bezug und Einspeisung, ob Netzzähler oder Wechselrichter gilt, mit Entität. Springt der Wechselrichter für den Netzzähler ein, steht der Grund dabei. Die Bilanzsensoren haben dafür die Attribute „quelle“ und „zaehler“.
