@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Legt alle Versionen der Testumgebung fest, auch die der mitgezogenen Bibliotheken.
 # Aus requirements_test.txt (Energy Hub: requirements_ha.txt) entsteht die .lock-Datei, die CI und
-# dev/setup.sh installieren. Was Home Assistant selbst festlegt, gilt auch hier; hassfest in der CI
-# bekommt dieselbe Version.
+# dev/setup.sh installieren. Was Home Assistant selbst festlegt, gilt auch hier. hassfest in der CI
+# bekommt die neueste Version von Home Assistant: Eine ältere kennt neue Angaben im Manifest nicht.
 #
 # Neues Home Assistant: Version von pytest-homeassistant-custom-component ändern, dann
 #   bash dev/sperren.sh
@@ -21,11 +21,12 @@ grenzen="https://raw.githubusercontent.com/home-assistant/core/$ha/homeassistant
 
 rm -f "$sperre"
 uv pip compile -q --python-version 3.14.6 "$quelle" -c "$grenzen" -o "$sperre"
-sed -i -E "s#(ghcr.io/home-assistant/hassfest:)[0-9.]+#\1$ha#" .github/workflows/*.yml
+hassfest=$(echo homeassistant | uv pip compile -q --no-header --no-annotate --no-deps --python-version 3.14.6 - | sed -n 's/^homeassistant==//p')
+sed -i -E "s#(ghcr.io/home-assistant/hassfest:)[0-9.]+#\1$hassfest#" .github/workflows/*.yml
 
 # Energy Hub: die Tests ohne Home Assistant laufen mit Python 3.13
 if [ -f requirements_dev.txt ]; then
   rm -f requirements_dev.lock
   uv pip compile -q --python-version 3.13 requirements_dev.txt -o requirements_dev.lock
 fi
-echo "Festgelegt für Home Assistant $ha: $sperre"
+echo "Festgelegt für Home Assistant $ha: $sperre (hassfest $hassfest)"
