@@ -23,7 +23,7 @@ Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro S
 
 1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
 2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.netz_bezug_gesamt` / `sensor.netz_einspeisung_gesamt`, sonst `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
-3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
+3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; Hausbild mit Live-Werten; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
 
 Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
 
@@ -114,11 +114,25 @@ Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tag
 
 | Reiter | Inhalt |
 |---|---|
-| Jetzt | Satz zur Lage, Kacheln je Optimierer (W, V oder A), „Anordnen“ wie auf dem Dach, Zeitleiste über den Tag zum Wischen, Kennwerte, „Woher die Werte kommen“ (je Größe Netzzähler oder Wechselrichter, mit Entität und Grund für einen Ersatz) |
+| Jetzt | Hausbild mit Live-Werten, Kacheln je Optimierer (W, V oder A), „Anordnen“ wie auf dem Dach, Zeitleiste über den Tag zum Wischen, Kennwerte, „Woher die Werte kommen“ (je Größe Netzzähler oder Wechselrichter, mit Entität und Grund für einen Ersatz) |
 | Verlauf | Anlage (Wechselrichter gegen Summe der Optimierer, Spannung, Strom) oder einzelne Paneele, 24 h, 48 h, 7 Tage |
 | Vergleich | Wechselrichter und Optimierer je String, Ertrag je Paneel gegen den Median |
 | Auswertung | Befunde der letzten 7 Tage, CSV-Export (4 Tabellen) |
 | Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Vergleich mit dem Vorjahr, Stromkosten mit und ohne PV, Anteile von Akku und Wallbox, Tabelle je Jahr (Erzeugung, je kWp, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
+
+### Hausbild
+
+Das Bild zeigt das Haus des Entwicklers als Modell (Tag und Nacht), ohne Foto. Zur Nacht wechselt es, wenn die Sonne unter dem Horizont steht (`sun.sun`) und das Dach höchstens 30 W liefert. Die Schilder erscheinen nur für gewählte Sensoren; Tippen öffnet den Sensor.
+
+| Schild | Quelle (Optionen → „Hausbild mit Live-Werten“) | Anzeige |
+|---|---|---|
+| Dach | PV-Leistung, Erzeugung heute | groß oben links |
+| Netz | Leistung am Netzanschluss mit Vorzeichen | Bezug, eingespeist oder kein Bezug |
+| Akku | Ladestand in %, Leistung mit Vorzeichen | lädt, gibt ab oder ruht |
+| Auto | Leistung der Wallbox | lädt oder Aus |
+| Haus | gerechnet: Dach + Netz (Bezug positiv) + Akku (Entladen positiv) − Wallbox | braucht den Netzsensor; „–“, solange ein gewählter Sensor keinen Wert hat |
+
+Beträge unter 30 W gelten in der Anzeige als 0. Solange in den Optionen nichts gespeichert ist, gilt die Auswahl des Energy Hub, sonst `sensor.netz_leistung`, `sensor.marstek_venus_3_ac_power`, `sensor.marstek_venus_3_battery_soc` und `sensor.go_echarger_250562_nrg_12`, soweit vorhanden. Abschalten bringt den Satz zur Lage zurück.
 
 ### Karte für Dashboards
 
@@ -267,4 +281,4 @@ Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standor
 
 ## Stand
 
-Version 0.4.0. 62 Python-Tests und 33 Node-Tests.
+Version 0.5.0. 67 Python-Tests und 36 Node-Tests.

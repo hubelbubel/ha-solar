@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     DateSelector,
     EntitySelector,
     EntitySelectorConfig,
@@ -55,8 +56,11 @@ from .const import (
     ENTITY_KEYS,
     GRID_KEYS,
     GRID_SUGGESTIONS,
+    HAUS_ENTITAETEN,
+    HAUS_VORZEICHEN,
     INVERTER_FIELDS,
     MAX_PRO_STUNDE,
+    OPT_HAUSBILD,
     OPT_KOSTEN,
     OPT_KWP,
     OPT_PREISE,
@@ -69,6 +73,7 @@ from .const import (
 )
 from .geraet.azzurro import STATUS_ADDRESS
 from .geraet.bilanz import Ausreisser, parse_preise
+from .hausbild import auswahl
 from .statistik import (
     DatenbankBeschaeftigt,
     async_anhaengen,
@@ -299,7 +304,8 @@ class SolarOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["ersparnis", "anlage", "anhaengen", "reparieren"]
+            step_id="init",
+            menu_options=["ersparnis", "anlage", "hausbild", "anhaengen", "reparieren"],
         )
 
     def _ziele(self) -> list[str]:
@@ -450,6 +456,29 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             vorschlag = current.get(key) if key in current else _vorschlag(self.hass, worte)
             fields[_optional(key, vorschlag)] = energie
         return self.async_show_form(step_id="anlage", data_schema=probatio.Schema(fields))
+
+    async def async_step_hausbild(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            daten = {**self.config_entry.options, OPT_HAUSBILD: bool(user_input[OPT_HAUSBILD])}
+            for key in (*HAUS_ENTITAETEN, *HAUS_VORZEICHEN):
+                daten[key] = user_input.get(key) or ""
+            return self.async_create_entry(data=daten)
+        felder = auswahl(self.hass, self.config_entry.options)
+        sensor = EntitySelector(EntitySelectorConfig(domain="sensor"))
+        fields: dict[Any, Any] = {
+            probatio.Required(OPT_HAUSBILD, default=felder[OPT_HAUSBILD]): BooleanSelector()
+        }
+        for key, vorzeichen in HAUS_ENTITAETEN.items():
+            fields[_optional(key, felder[key])] = sensor
+            if vorzeichen:
+                fields[probatio.Required(vorzeichen, default=felder[vorzeichen])] = SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(HAUS_VORZEICHEN[vorzeichen]), translation_key=vorzeichen
+                    )
+                )
+        return self.async_show_form(step_id="hausbild", data_schema=probatio.Schema(fields))
 
     async def async_step_ersparnis(
         self, user_input: dict[str, Any] | None = None

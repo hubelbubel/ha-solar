@@ -122,6 +122,7 @@
         "menu_options": {
           "ersparnis": "Prices and savings",
           "anlage": "System size, battery and wallbox",
+          "hausbild": "House picture with live values",
           "anhaengen": "Append older meter statistics",
           "reparieren": "Repair meter statistics"
         }
@@ -169,6 +170,26 @@
           "ent_akku_laden": "Total meter in kWh, e.g. Marstek “total charge”. Empty: no battery.",
           "ent_akku_entladen": "Total meter in kWh, e.g. Marstek “total discharge”.",
           "ent_wallbox_energie": "Total wallbox meter in kWh. Empty: no wallbox."
+        }
+      },
+      "hausbild": {
+        "title": "House picture with live values",
+        "description": "The picture at the top of the “Now” tab shows roof, house, grid, battery and car. The selection of the Energy Hub is suggested if it is set up. Empty fields are left out of the picture.",
+        "data": {
+          "hausbild": "Show the house picture",
+          "ent_grid_power": "Power at the grid connection",
+          "grid_sign": "Sign at the grid connection",
+          "ent_battery_power": "Battery power",
+          "battery_sign": "Sign of the battery",
+          "ent_battery_soc": "Battery state of charge",
+          "ent_wallbox_power": "Wallbox power"
+        },
+        "data_description": {
+          "hausbild": "Off: only the status sentence is shown at the top.",
+          "ent_grid_power": "Import and export in one sensor, in W or kW. Solar also derives the house consumption from it.",
+          "ent_battery_power": "Charging and discharging in one sensor. Empty: no battery.",
+          "ent_battery_soc": "In percent.",
+          "ent_wallbox_power": "Empty: no car."
         }
       },
       "ersparnis": {
@@ -361,6 +382,20 @@
     "binary_sensor": {
       "problem": {
         "name": "Problem"
+      }
+    }
+  },
+  "selector": {
+    "grid_sign": {
+      "options": {
+        "import_positive": "Positive means import from the grid",
+        "export_positive": "Positive means export"
+      }
+    },
+    "battery_sign": {
+      "options": {
+        "discharge_positive": "Positive means discharging",
+        "charge_positive": "Positive means charging"
       }
     }
   },

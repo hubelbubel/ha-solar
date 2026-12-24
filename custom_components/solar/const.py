@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.4.0"
+VERSION: Final = "0.5.0"
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 # Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
 BILANZ_INTERVAL: Final = timedelta(minutes=5)
@@ -57,6 +57,31 @@ ZUSATZ_VORSCHLAG: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
         ("go_e", "total"),
         ("go_echarger", "energy"),
         ("wallbox", "total"),
+    ),
+}
+
+# Hausbild im Panel: Live-Sensoren. Die Schlüssel heißen wie im Energy Hub, damit dessen
+# Auswahl gilt, solange hier nichts gespeichert ist.
+OPT_HAUSBILD: Final = "hausbild"
+# Vorzeichen: die erste Möglichkeit ist der Standard
+HAUS_VORZEICHEN: Final[dict[str, tuple[str, str]]] = {
+    "grid_sign": ("import_positive", "export_positive"),
+    "battery_sign": ("discharge_positive", "charge_positive"),
+}
+# Sensor → zugehöriges Vorzeichen; Reihenfolge wie im Formular: Netz, Akku, Ladestand, Wallbox
+HAUS_ENTITAETEN: Final[dict[str, str | None]] = {
+    "ent_grid_power": "grid_sign",
+    "ent_battery_power": "battery_sign",
+    "ent_battery_soc": None,
+    "ent_wallbox_power": None,
+}
+HAUS_VORSCHLAG: Final[dict[str, tuple[str, ...]]] = {
+    "ent_grid_power": ("sensor.netz_leistung",),
+    "ent_battery_power": ("sensor.marstek_venus_3_ac_power",),
+    "ent_battery_soc": ("sensor.marstek_venus_3_battery_soc",),
+    "ent_wallbox_power": (
+        "sensor.go_echarger_250562_nrg_12",
+        "sensor.go_echarger_250562_power_total",
     ),
 }
 

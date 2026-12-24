@@ -394,3 +394,42 @@ test("Ablesung: ein Tipp zeigt sie, sie bleibt stehen, der zweite Tipp schließt
   tap(100);
   assert.deepEqual(log, [3, "zu"]);
 });
+
+test("hausWerte: Verbrauch aus Dach, Netz, Akku und Wallbox", () => {
+  const tag = m.hausWerte({ pv: 3420, netz: -480, akku: -900, soc: 82, wallbox: 1400 });
+  assert.equal(tag.haus.w, 640);
+  assert.deepEqual([tag.haus.wert, tag.haus.text], ["640 W", "verbraucht"]);
+  assert.deepEqual([tag.netz.wert, tag.netz.text], ["480 W", "eingespeist"]);
+  assert.deepEqual([tag.akku.wert, tag.akku.text], ["82 %", "lädt 900 W"]);
+  assert.deepEqual([tag.auto.wert, tag.auto.text], ["1,4 kW", "lädt"]);
+
+  const nacht = m.hausWerte({ pv: 0, netz: 4, akku: 380, soc: 54, wallbox: 3 });
+  assert.equal(nacht.netz.text, "kein Bezug");
+  assert.equal(nacht.netz.wert, "0 W");
+  assert.equal(nacht.akku.text, "gibt 380 W ab");
+  assert.deepEqual([nacht.auto.wert, nacht.auto.text, nacht.auto.aktiv], ["Aus", "lädt nicht", false]);
+  assert.equal(nacht.haus.w, 381);
+});
+
+test("hausWerte: nicht Gewähltes fehlt, ein ausgefallener Sensor macht das Haus unbekannt", () => {
+  assert.deepEqual(m.hausWerte({ pv: 500 }), {});
+  assert.deepEqual(Object.keys(m.hausWerte({ pv: 500, soc: 40 })), ["akku"]);
+  assert.equal(m.hausWerte({ pv: 500, soc: 40 }).akku.text, "geladen");
+  assert.equal(m.hausWerte({ pv: 500, netz: 100 }).haus.w, 600);
+  const aus = m.hausWerte({ pv: 500, netz: 100, akku: null, soc: null, wallbox: null });
+  assert.deepEqual([aus.haus.wert, aus.haus.text], ["–", "kein Wert"]);
+  assert.deepEqual([aus.akku.wert, aus.akku.text], ["–", "kein Wert"]);
+  assert.deepEqual([aus.auto.wert, aus.auto.text], ["–", "kein Wert"]);
+});
+
+test("hausZeit und hausZahl", () => {
+  assert.equal(m.hausZeit(0, "below_horizon"), "nacht");
+  assert.equal(m.hausZeit(null, "below_horizon"), "nacht");
+  assert.equal(m.hausZeit(120, "below_horizon"), "tag");
+  assert.equal(m.hausZeit(0, "above_horizon"), "tag");
+  assert.equal(m.hausZeit(0, undefined), "tag");
+  assert.deepEqual(m.hausZahl(3420), ["3,42", "kW"]);
+  assert.deepEqual(m.hausZahl(640), ["640", "W"]);
+  assert.deepEqual(m.hausZahl(12), ["0", "W"]);
+  assert.deepEqual(m.hausZahl(null), ["–", "kW"]);
+});

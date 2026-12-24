@@ -1128,6 +1128,64 @@ export function monatIndex(iso) {
   return y * 12 + mo - 1;
 }
 
+/* --------------------------------------------------------------- Hausbild */
+
+const nf2 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Darunter gilt eine Leistung im Hausbild als 0: Zähler und Akku rauschen um ein paar Watt. */
+export const HAUS_RUHE_W = 30;
+
+/**
+ * Leistungen für das Hausbild. netz: Bezug positiv, akku: Entladen positiv, alles in W.
+ * undefined heißt nicht gewählt (kein Schild), null heißt gewählt, aber gerade ohne Wert.
+ * Haus = Dach + Netz + Akku − Wallbox; fehlt ein gewählter Wert, bleibt es unbekannt.
+ */
+export function hausWerte({ pv, netz, akku, soc, wallbox }) {
+  const watt = (v) => (!isNum(v) ? "–" : fmtKw(Math.abs(v) < HAUS_RUHE_W ? 0 : Math.abs(v)));
+  const richtung = (v, plus, minus, ruhe) => (!isNum(v) ? "kein Wert" : v >= HAUS_RUHE_W ? plus : v <= -HAUS_RUHE_W ? minus : ruhe);
+  const aktiv = (v) => isNum(v) && Math.abs(v) >= HAUS_RUHE_W;
+  const out = {};
+  if (netz !== undefined) {
+    const teile = [pv, netz, akku === undefined ? 0 : akku, wallbox === undefined ? 0 : wallbox];
+    const haus = teile.every(isNum) ? Math.max(0, teile[0] + teile[1] + teile[2] - teile[3]) : null;
+    out.haus = { w: haus, wert: watt(haus), text: haus === null ? "kein Wert" : "verbraucht", aktiv: aktiv(haus) };
+    out.netz = { w: netz, wert: watt(netz), text: richtung(netz, "Bezug", "eingespeist", "kein Bezug"), aktiv: aktiv(netz) };
+  }
+  if (wallbox !== undefined) {
+    const laedt = aktiv(wallbox);
+    out.auto = { w: wallbox, wert: isNum(wallbox) && !laedt ? "Aus" : watt(wallbox), text: isNum(wallbox) ? (laedt ? "lädt" : "lädt nicht") : "kein Wert", aktiv: laedt };
+  }
+  if (akku !== undefined || soc !== undefined) {
+    const fluss = richtung(akku, `gibt ${watt(akku)} ab`, `lädt ${watt(akku)}`, "ruht");
+    out.akku = soc === undefined
+      ? { w: akku, wert: watt(akku), text: richtung(akku, "gibt ab", "lädt", "ruht"), aktiv: aktiv(akku) }
+      : { w: akku ?? null, wert: isNum(soc) ? `${nf0.format(soc)} %` : "–", text: akku === undefined ? "geladen" : fluss, aktiv: aktiv(akku) };
+  }
+  return out;
+}
+
+/** Tag- oder Nachtbild: Liefert das Dach, ist Tag, sonst entscheidet die Sonne in Home Assistant. */
+export function hausZeit(pv, sonne) {
+  return !(pv > HAUS_RUHE_W) && sonne === "below_horizon" ? "nacht" : "tag";
+}
+
+/** Große Zahl im Hausbild: [Wert, Einheit]. */
+export function hausZahl(w) {
+  if (!isNum(w)) return ["–", "kW"];
+  if (Math.abs(w) < HAUS_RUHE_W) return ["0", "W"];
+  return Math.abs(w) < 1000 ? [nf0.format(w), "W"] : [nf2.format(w / 1000), "kW"];
+}
+
+/** Worauf die Linien zeigen, als Anteil des Bildes (haus-tag.webp und haus-nacht.webp sind deckungsgleich). */
+const HAUS_ZIELE = { akku: [0.715, 0.36], haus: [0.21, 0.7], netz: [0.51, 0.86], auto: [0.678, 0.673] };
+
+const HAUS_TEILE = [
+  ["akku", "Akku", '<rect x="6" y="6" width="12" height="15" rx="2"/><path d="M10 3h4M9.5 17h5M9.5 13.5h5"/>'],
+  ["haus", "Haus", '<path d="M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5"/>'],
+  ["netz", "Netz", '<path d="M12 3l-5 18M12 3l5 18M8 9h8M6 9l6-6 6 6M9 15h6"/>'],
+  ["auto", "Auto", '<path d="M4 16v-4l2-5h12l2 5v4zM4 12h16M6 16v2M18 16v2"/>'],
+];
+
 export const STYLE = `
 ${TOKENS}
 ${HA_BRIDGE}
@@ -1369,6 +1427,51 @@ th:first-child, td:first-child { text-align: left; }
 .by-day { transition: opacity 0.2s; }
 :host([day-busy]) .by-day { opacity: 0.45; }
 
+/* ---- Hausbild ---- */
+.lage { container-type: inline-size; }
+.lage.mit-haus { position: relative; padding: 0; overflow: hidden; }
+.lage.mit-haus .headline { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.lage.mit-haus .lage-text { padding: 0 18px 18px; }
+.lage.mit-haus .reason:empty { display: none; }
+.haus { position: relative; padding: 14px 10px 14px; }
+.haus::before { content: ""; position: absolute; left: 50%; top: 8%; width: min(100%, 620px); aspect-ratio: 1; transform: translateX(-50%); background: radial-gradient(closest-side, var(--ds-gold-soft), transparent); transition: opacity .8s; }
+.haus.nacht::before { opacity: 0; }
+.haus-zahl { position: absolute; z-index: 2; left: 10px; top: 10px; padding: 8px; border: 0; border-radius: var(--ds-radius-s); background: none; text-align: left; cursor: pointer; color: var(--ink-2); font-size: 15px; line-height: 1.35; }
+.haus-zahl b { display: block; margin-bottom: 8px; color: var(--ink); font-size: 46px; line-height: 1; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.haus-zahl b small { margin-left: 6px; color: var(--ink-2); font-size: 22px; letter-spacing: 0; }
+.haus-zahl span { display: block; }
+.haus-zahl em { color: var(--ds-gold-text); font-style: normal; font-weight: 600; }
+.haus-bild { position: relative; width: 104%; max-width: 600px; aspect-ratio: 1; margin: 76px 0 0 50%; transform: translateX(-50%); }
+.haus-bild img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .8s; }
+.haus-bild img.da { opacity: 1; }
+.haus-linien { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.haus-linien path { fill: none; stroke: var(--ds-gold); stroke-width: 1.5; }
+.haus-linien circle { fill: var(--ds-gold); }
+.haus-linien circle.hof { opacity: .25; }
+.haus-linien .ruht { opacity: .45; }
+.haus-schild { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 10px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); background: var(--ds-glass); -webkit-backdrop-filter: var(--ds-blur); backdrop-filter: var(--ds-blur); text-align: left; line-height: 1.2; font-size: 13px; color: var(--ink-2); }
+button.haus-schild { cursor: pointer; }
+.haus-schild .name { display: flex; align-items: center; gap: 6px; }
+.haus-schild .name svg { flex: none; color: var(--ds-gold-text); }
+.haus-schild b { color: var(--ink); font-size: 20px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.haus-schild .akku-stand { display: block; height: 4px; margin-top: 3px; border-radius: 2px; background: var(--ds-surface-3); overflow: hidden; }
+.haus-schild .akku-stand i { display: block; height: 100%; border-radius: 2px; background: var(--ds-gold); }
+.haus > .haus-schild { position: absolute; z-index: 2; right: 10px; top: 14px; min-width: 122px; }
+.haus-reihe { position: relative; z-index: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; margin-top: -8px; }
+.haus-wahl { display: block; margin: 10px 8px 0; font-size: 14px; }
+@container (min-width: 640px) {
+  .haus { padding: 24px; }
+  .haus-zahl { left: 20px; top: 20px; font-size: 18px; }
+  .haus-zahl b { font-size: 68px; }
+  .haus-zahl b small { font-size: 30px; }
+  .haus-bild { margin-top: 16px; }
+  .haus > .haus-schild { right: 28px; top: 30px; min-width: 164px; }
+  .haus-reihe { max-width: 760px; margin: -20px auto 0; gap: 60px; }
+  .haus-schild { padding: 12px 16px 13px; font-size: 14px; }
+  .haus-schild b { font-size: 24px; }
+  .lage.mit-haus .lage-text { padding: 0 28px 24px; }
+}
+
 /* ---- Export ---- */
 dialog { width: min(460px, calc(100vw - 32px)); padding: 22px 24px 20px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: var(--ds-shadow); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
@@ -1401,7 +1504,7 @@ dialog input[type="radio"] { width: 18px; height: 18px; margin: 2px 0 0; accent-
   .tile-grid .tile { padding: 3px 4px; }
   .day-label { min-width: 5.5em; }
 }
-@media (prefers-reduced-motion: reduce) { .by-day, .tile .fill, .nav button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .by-day, .tile .fill, .nav button, .haus::before, .haus-bild img { transition: none; } }
 `;
 
 /* ------------------------------------------------------------------ Panel */
@@ -1440,6 +1543,7 @@ export class SolarPanel extends HTMLElement {
     clearInterval(this._clock);
     clearInterval(this._refresh);
     this._resize?.disconnect();
+    this._resizeHaus?.disconnect();
   }
 
   _savedTab() {
@@ -1534,6 +1638,8 @@ export class SolarPanel extends HTMLElement {
       this._drawPvDay();
     });
     this._resize.observe($.vPlots);
+    this._resizeHaus = new ResizeObserver(() => this._drawHausLinien());
+    this._resizeHaus.observe($.vHaus);
     this._resize.observe($.vDay);
     this._renderDay();
     this._showTab(this._tab);
@@ -1980,7 +2086,8 @@ export class SolarPanel extends HTMLElement {
     $.vExportBtn = h("button", { class: "solid", onclick: () => this._openExport() }, "Export erstellen");
     $.panes = {
       now: h("main", { hidden: true },
-        h("section", {}, $.vHeadline, $.vSub, $.vFault, $.vNote),
+        ($.vLage = h("section", { class: "lage" }, $.vHeadline, this._buildHaus(settingsHref, nav),
+          h("div", { class: "lage-text" }, $.vSub, $.vFault, $.vNote))),
         ($.vTilesWrap = h("section", { hidden: true },
           h("div", { class: "sheet-head" }, $.vTilesHead, $.vTileMetric, $.vResetBtn, $.vArrangeBtn),
           $.vArrangeNote, $.vTiles, $.vDay)),
@@ -2306,6 +2413,7 @@ export class SolarPanel extends HTMLElement {
     $.vViews.hidden = !hasTigo;
     this._pvShowPick();
     if (!configured) {
+      this._zeigeHaus(false);
       $.vHeadline.textContent = this._pvLayout ? "Noch keine PV-Daten." : "Die PV-Daten werden geladen.";
       $.vSub.textContent = "";
       $.vFault.hidden = true;
@@ -2318,7 +2426,8 @@ export class SolarPanel extends HTMLElement {
     const pvDay = this._pvToday;
     const past = Boolean(this._pv48) && this._pv48.day !== null;
     const today = v.pvToday ?? (past ? null : pvDay?.inv) ?? v.tigoToday;
-    if (isNum(today)) bits.push(`Heute ${fmtKwh(today)} erzeugt.`);
+    const mitHaus = this._renderHaus(v, today);
+    if (isNum(today) && !mitHaus) bits.push(`Heute ${fmtKwh(today)} erzeugt.`);
     if (hasTigo) {
       const awake = v.panels.filter((p) => p.power > 0).length;
       const anyLight = v.strings.some((s) => s.median >= PV_LIMITS.dropoutOthersW);
@@ -2391,6 +2500,126 @@ export class SolarPanel extends HTMLElement {
 
     if (hasTigo && this._pvHasInverter()) this._renderPvCompare(v);
     if (hasTigo) this._renderPvRank(v);
+  }
+
+  /* ------------------------------------------------------- Hausbild */
+
+  _mehrInfo(id) {
+    if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
+  }
+
+  _buildHaus(settingsHref, nav) {
+    const $ = this.$;
+    const ids = () => this._cfg?.hausbild?.entitaeten || {};
+    const oeffnet = {
+      akku: () => ids().soc || ids().akku,
+      netz: () => ids().netz,
+      auto: () => ids().wallbox,
+    };
+    $.hTeile = {};
+    for (const [key, name, icon] of HAUS_TEILE) {
+      const kopf = h("span", { class: "name" });
+      kopf.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>${name}`;
+      const wert = h("b", {});
+      const text = h("span", {});
+      // der Verbrauch des Hauses ist gerechnet und hat keinen eigenen Sensor
+      const el = h(oeffnet[key] ? "button" : "div", {
+        class: "haus-schild", hidden: true, ...(oeffnet[key] && { onclick: () => this._mehrInfo(oeffnet[key]()) }),
+      }, kopf, wert, text);
+      $.hTeile[key] = { el, wert, text };
+    }
+    $.hFuell = h("i", {});
+    $.hStand = h("span", { class: "akku-stand", "aria-hidden": "true", hidden: true }, $.hFuell);
+    $.hTeile.akku.el.append($.hStand);
+    $.hZahl = h("b", {});
+    $.hHeute = h("em", {});
+    $.hHeuteZeile = h("span", {}, "heute ", $.hHeute);
+    $.hBilder = {
+      tag: h("img", { alt: "", width: 1200, height: 1200, decoding: "async" }),
+      nacht: h("img", { alt: "", width: 1200, height: 1200, decoding: "async" }),
+    };
+    $.hBild = h("div", { class: "haus-bild" }, $.hBilder.tag, $.hBilder.nacht);
+    $.hLinien = s("svg", { class: "haus-linien", "aria-hidden": "true" });
+    $.hReihe = h("div", { class: "haus-reihe" }, ["haus", "netz", "auto"].map((key) => $.hTeile[key].el));
+    $.hWahl = h("a", { class: "haus-wahl", hidden: true, href: settingsHref, onclick: nav }, "Sensoren für Netz, Akku und Auto wählen");
+    return ($.vHaus = h("div", { class: "haus", hidden: true },
+      h("button", { class: "haus-zahl", onclick: () => this._mehrInfo(this._cfg?.entities?.ent_pv_power) },
+        $.hZahl, h("span", {}, "vom Dach"), $.hHeuteZeile),
+      $.hTeile.akku.el, $.hBild, $.hLinien, $.hReihe, $.hWahl));
+  }
+
+  _zeigeHaus(an) {
+    this.$.vHaus.hidden = !an;
+    this.$.vLage.classList.toggle("mit-haus", an);
+  }
+
+  /** Füllt das Hausbild; false, wenn es in den Optionen abgeschaltet ist. */
+  _renderHaus(v, heute) {
+    const $ = this.$;
+    const cfg = this._cfg?.hausbild;
+    this._zeigeHaus(Boolean(cfg?.an));
+    if (!cfg?.an) return false;
+    const { entitaeten: ids, vorzeichen } = cfg;
+    const sonne = this._hass?.states?.["sun.sun"]?.state;
+    const zeit = hausZeit(v.total, sonne);
+    // nachts schläft der Wechselrichter und meldet nichts, das Dach liefert dann 0
+    const pv = v.total ?? (zeit === "nacht" ? 0 : null);
+    const watt = (key) => {
+      if (!ids[key]) return undefined;
+      const w = this._num(ids[key], "power");
+      return w === null ? null : w * (vorzeichen[key] ?? 1);
+    };
+    const soc = ids.soc ? this._num(ids.soc) : undefined;
+    const werte = hausWerte({ pv, netz: watt("netz"), akku: watt("akku"), soc, wallbox: watt("wallbox") });
+    for (const [key, teil] of Object.entries($.hTeile)) {
+      const w = werte[key];
+      teil.el.hidden = !w;
+      if (!w) continue;
+      teil.wert.textContent = w.wert;
+      teil.text.textContent = w.text;
+    }
+    $.hStand.hidden = !isNum(soc);
+    if (isNum(soc)) $.hFuell.style.width = `${Math.min(100, Math.max(0, soc))}%`;
+    const [zahl, einheit] = hausZahl(pv);
+    $.hZahl.replaceChildren(zahl, h("small", {}, einheit));
+    $.hHeuteZeile.hidden = !isNum(heute);
+    $.hHeute.textContent = fmtKwh(heute);
+    $.hReihe.hidden = !["haus", "netz", "auto"].some((key) => werte[key]);
+    $.hWahl.hidden = Object.keys(werte).length > 0;
+    $.vHaus.classList.toggle("nacht", zeit === "nacht");
+    const bild = $.hBilder[zeit];
+    if (!bild.getAttribute("src")) bild.src = `/solar_static/haus-${zeit}.webp?v=${this._cfg.version}`;
+    for (const img of Object.values($.hBilder)) img.classList.toggle("da", img === bild);
+    const stand = JSON.stringify(Object.entries(werte).map(([key, w]) => [key, w.aktiv]));
+    if (stand !== this._hausStand) {
+      this._hausStand = stand;
+      this._hausAktiv = Object.fromEntries(JSON.parse(stand));
+      this._drawHausLinien();
+    }
+    return true;
+  }
+
+  /** Linien von den Schildern zu ihrem Ort im Bild, gedämpft, wenn dort gerade nichts fließt. */
+  _drawHausLinien() {
+    const $ = this.$;
+    const feld = $.vHaus.getBoundingClientRect();
+    if (!feld.width || !this._hausAktiv) return;
+    const bild = $.hBild.getBoundingClientRect();
+    const teile = [];
+    for (const [key, aktiv] of Object.entries(this._hausAktiv)) {
+      const schild = $.hTeile[key].el.getBoundingClientRect();
+      const [ax, ay] = HAUS_ZIELE[key];
+      const zx = bild.left - feld.left + ax * bild.width;
+      const zy = bild.top - feld.top + ay * bild.height;
+      const oben = key === "akku"; // hängt über dem Bild, die Linie geht nach unten
+      const sx = schild.left - feld.left + schild.width * (oben ? 0.7 : 0.5);
+      const sy = (oben ? schild.bottom : schild.top) - feld.top;
+      teile.push(s("g", { class: aktiv ? "" : "ruht" },
+        s("path", { d: `M${sx.toFixed(1)} ${sy.toFixed(1)}V${(sy + (zy - sy) * 0.35).toFixed(1)}L${zx.toFixed(1)} ${zy.toFixed(1)}` }),
+        s("circle", { class: "hof", cx: zx.toFixed(1), cy: zy.toFixed(1), r: 7 }),
+        s("circle", { cx: zx.toFixed(1), cy: zy.toFixed(1), r: 3.5 })));
+    }
+    $.hLinien.replaceChildren(...teile);
   }
 
   /** Welche Menge von welchem Gerät kommt, und ob ein gewählter Zähler gerade nicht gilt. */

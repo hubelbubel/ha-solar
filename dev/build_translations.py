@@ -132,6 +132,37 @@ ANLAGE_FIELDS: dict[str, tuple[T, T]] = {
         ("Gesamtzähler der Wallbox in kWh. Leer: ohne Wallbox.", "Total wallbox meter in kWh. Empty: no wallbox."),
     ),
 }
+HAUSBILD_FIELDS: dict[str, tuple[T, T]] = {
+    "hausbild": (
+        ("Hausbild zeigen", "Show the house picture"),
+        ("Aus: Oben steht wieder nur der Satz zur Lage.", "Off: only the status sentence is shown at the top."),
+    ),
+    "ent_grid_power": (
+        ("Leistung am Netzanschluss", "Power at the grid connection"),
+        ("Bezug und Einspeisung in einem Sensor, in W oder kW. Daraus rechnet Solar auch den Verbrauch des Hauses.", "Import and export in one sensor, in W or kW. Solar also derives the house consumption from it."),
+    ),
+    "grid_sign": (("Vorzeichen am Netzanschluss", "Sign at the grid connection"), ("", "")),
+    "ent_battery_power": (
+        ("Leistung des Akkus", "Battery power"),
+        ("Laden und Entladen in einem Sensor. Leer: ohne Akku.", "Charging and discharging in one sensor. Empty: no battery."),
+    ),
+    "battery_sign": (("Vorzeichen des Akkus", "Sign of the battery"), ("", "")),
+    "ent_battery_soc": (("Ladestand des Akkus", "Battery state of charge"), ("In Prozent.", "In percent.")),
+    "ent_wallbox_power": (
+        ("Leistung der Wallbox", "Wallbox power"),
+        ("Leer: ohne Auto.", "Empty: no car."),
+    ),
+}
+SELECTOR: dict[str, dict[str, T]] = {
+    "grid_sign": {
+        "import_positive": ("Positiv bedeutet Bezug aus dem Netz", "Positive means import from the grid"),
+        "export_positive": ("Positiv bedeutet Einspeisung", "Positive means export"),
+    },
+    "battery_sign": {
+        "discharge_positive": ("Positiv bedeutet Entladen", "Positive means discharging"),
+        "charge_positive": ("Positiv bedeutet Laden", "Positive means charging"),
+    },
+}
 OPTION_FIELDS: dict[str, tuple[T, T]] = {
     "anschaffungskosten": (
         ("Anschaffungskosten", "Purchase cost"),
@@ -209,6 +240,7 @@ OPTIONS: dict[str, Any] = {
             "menu_options": {
                 "ersparnis": ("Strompreise und Ersparnis", "Prices and savings"),
                 "anlage": ("Anlagenleistung, Akku und Wallbox", "System size, battery and wallbox"),
+                "hausbild": ("Hausbild mit Live-Werten", "House picture with live values"),
                 "anhaengen": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
                 "reparieren": ("Zählerstatistik reparieren", "Repair meter statistics"),
             },
@@ -243,6 +275,14 @@ OPTIONS: dict[str, Any] = {
                 "For the “Yield” tab: yield per kWp, the battery’s share of the savings (discharge × price − charge × tariff) and the solar share of the wallbox (estimated hour by hour from the share of house consumption covered by the system).",
             ),
             "fields": "anlage",
+        },
+        "hausbild": {
+            "title": ("Hausbild mit Live-Werten", "House picture with live values"),
+            "description": (
+                "Das Bild oben im Reiter „Jetzt“ zeigt Dach, Haus, Netz, Akku und Auto. Vorgeschlagen ist die Auswahl des Energy Hub, falls er eingerichtet ist. Was leer bleibt, fehlt im Bild.",
+                "The picture at the top of the “Now” tab shows roof, house, grid, battery and car. The selection of the Energy Hub is suggested if it is set up. Empty fields are left out of the picture.",
+            ),
+            "fields": "hausbild",
         },
         "ersparnis": {
             "title": ("Ersparnis", "Savings"),
@@ -410,6 +450,7 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
         "sources": FIELDS,
         "options": OPTION_FIELDS,
         "anlage": ANLAGE_FIELDS,
+        "hausbild": HAUSBILD_FIELDS,
         "anhaengen": ANHAENGEN_FIELDS,
         "reparieren": REPARIEREN_FIELDS,
     }[kind]
@@ -439,6 +480,7 @@ def build(lang: int) -> dict[str, Any]:
         "options": _steps(OPTIONS, lang),
         "device": {k: {"name": v[lang]} for k, v in DEVICE.items()},
         "entity": entity,
+        "selector": {k: {"options": pick(v, lang)} for k, v in SELECTOR.items()},
         "issues": pick(ISSUES, lang),
     }
     if EXCEPTIONS:

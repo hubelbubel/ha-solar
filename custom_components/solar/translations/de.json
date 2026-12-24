@@ -122,6 +122,7 @@
         "menu_options": {
           "ersparnis": "Strompreise und Ersparnis",
           "anlage": "Anlagenleistung, Akku und Wallbox",
+          "hausbild": "Hausbild mit Live-Werten",
           "anhaengen": "Ältere Zählerstatistik anhängen",
           "reparieren": "Zählerstatistik reparieren"
         }
@@ -169,6 +170,26 @@
           "ent_akku_laden": "Gesamtzähler in kWh, etwa „total charge“ des Marstek. Leer: ohne Akku.",
           "ent_akku_entladen": "Gesamtzähler in kWh, etwa „total discharge“ des Marstek.",
           "ent_wallbox_energie": "Gesamtzähler der Wallbox in kWh. Leer: ohne Wallbox."
+        }
+      },
+      "hausbild": {
+        "title": "Hausbild mit Live-Werten",
+        "description": "Das Bild oben im Reiter „Jetzt“ zeigt Dach, Haus, Netz, Akku und Auto. Vorgeschlagen ist die Auswahl des Energy Hub, falls er eingerichtet ist. Was leer bleibt, fehlt im Bild.",
+        "data": {
+          "hausbild": "Hausbild zeigen",
+          "ent_grid_power": "Leistung am Netzanschluss",
+          "grid_sign": "Vorzeichen am Netzanschluss",
+          "ent_battery_power": "Leistung des Akkus",
+          "battery_sign": "Vorzeichen des Akkus",
+          "ent_battery_soc": "Ladestand des Akkus",
+          "ent_wallbox_power": "Leistung der Wallbox"
+        },
+        "data_description": {
+          "hausbild": "Aus: Oben steht wieder nur der Satz zur Lage.",
+          "ent_grid_power": "Bezug und Einspeisung in einem Sensor, in W oder kW. Daraus rechnet Solar auch den Verbrauch des Hauses.",
+          "ent_battery_power": "Laden und Entladen in einem Sensor. Leer: ohne Akku.",
+          "ent_battery_soc": "In Prozent.",
+          "ent_wallbox_power": "Leer: ohne Auto."
         }
       },
       "ersparnis": {
@@ -361,6 +382,20 @@
     "binary_sensor": {
       "problem": {
         "name": "Problem"
+      }
+    }
+  },
+  "selector": {
+    "grid_sign": {
+      "options": {
+        "import_positive": "Positiv bedeutet Bezug aus dem Netz",
+        "export_positive": "Positiv bedeutet Einspeisung"
+      }
+    },
+    "battery_sign": {
+      "options": {
+        "discharge_positive": "Positiv bedeutet Entladen",
+        "charge_positive": "Positiv bedeutet Laden"
       }
     }
   },

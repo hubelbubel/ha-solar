@@ -10,6 +10,7 @@ from .const import TIGO_DOMAIN, VERSION
 from .coordinator import SolarConfigEntry
 from .diagnose import async_diagnose
 from .geraet.azzurro import read_raw
+from .hausbild import fuer_panel
 from .migration import altlasten
 
 
@@ -28,6 +29,7 @@ async def async_get_config_entry_diagnostics(
         return [
             *coordinator.entities.values(),
             *coordinator.sources().values(),
+            *fuer_panel(hass, entry.options)["entitaeten"].values(),
             # Leistung zuerst, damit ihr Verlauf für alle Paneele dabei ist
             *(ent for p in paneele for key, ent in p["entities"].items() if key == "power"),
             *(ent for p in paneele for ent in p["entities"].values()),
@@ -40,6 +42,7 @@ async def async_get_config_entry_diagnostics(
         {
             "entities": lambda: entry.runtime_data.entities,
             "settings": lambda: entry.runtime_data.settings,
+            "hausbild": lambda: fuer_panel(hass, entry.options),
             "grid": lambda: entry.runtime_data.grid,
             "layout": lambda: entry.runtime_data.data.layout,
             "tigo": lambda: [
