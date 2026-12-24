@@ -36,7 +36,9 @@ const layout = (strings) => ({
 
 test("pvStrings: ein String gehört zu MPPT 1, sobald es MPPT 1 gibt", () => {
   const one = layout({ A: ["A1", "A2"] });
-  assert.deepEqual(m.pvStrings(one, {}, { ent_mppt1_power: "sensor.pv_power" }), [{ name: "A", panels: ["A1", "A2"], mppt: 1 }]);
+  assert.deepEqual(m.pvStrings(one, {}, { ent_mppt1_power: "sensor.pv_power" }), [
+    { name: "A", panels: ["A1", "A2"], mppt: 1, flaechen: [{ name: null, panels: ["A1", "A2"] }] },
+  ]);
   assert.equal(m.pvStrings(one, {}, {})[0].mppt, null);
   // Spannung und Strom reichen auch
   assert.equal(m.pvStrings(one, {}, { ent_mppt1_voltage: "v", ent_mppt1_current: "i" })[0].mppt, 1);
@@ -432,4 +434,29 @@ test("hausZeit und hausZahl", () => {
   assert.deepEqual(m.hausZahl(640), ["640", "W"]);
   assert.deepEqual(m.hausZahl(12), ["0", "W"]);
   assert.deepEqual(m.hausZahl(null), ["–", "kW"]);
+});
+
+test("pvFlaechen und pvMediane: die Nordseite wird nur mit sich verglichen", () => {
+  const nord = { name: "Nordseite", paneele: ["A3", "A4"] };
+  const g = m.pvFlaechen(["A1", "A2", "A3", "A4"], nord);
+  assert.deepEqual(g, [{ name: null, panels: ["A1", "A2"] }, { name: "Nordseite", panels: ["A3", "A4"] }]);
+  const med = m.pvMediane(g, (l) => ({ A1: 200, A2: 220, A3: 60, A4: null })[l]);
+  assert.deepEqual([...med], [["A1", 210], ["A2", 210], ["A3", 60], ["A4", 60]]);
+  assert.deepEqual(m.pvFlaechen(["A1"], { name: "Nordseite", paneele: [] }), [{ name: null, panels: ["A1"] }]);
+});
+
+test("pvAnalysis und pvFindings: Nordseite ohne falsche Befunde, echte Schwäche dort bleibt sichtbar", () => {
+  const sc = scenario();
+  const nord = (label, k) => ({ ...sc.panels[0], label, power: sc.panels[0].power.map((v) => v * k), powerMin: sc.panels[0].powerMin.map((v) => v * k) });
+  sc.panels = [sc.panels[0], sc.panels[4], { ...sc.panels[4], label: "A6" }, nord("N1", 0.3), nord("N2", 0.3), nord("N3", 0.15)];
+  const labels = sc.panels.map((p) => p.label);
+  sc.strings[0].panels = labels;
+  const warn = () => m.pvFindings(m.pvAnalysis(sc)).filter((f) => f.title.startsWith("Paneel "));
+  assert.deepEqual(warn().map((f) => f.title.split(" ")[1]).sort(), ["N1", "N2", "N3"]);
+  sc.strings[0].flaechen = m.pvFlaechen(labels, { name: "Nordseite", paneele: ["N1", "N2", "N3"] });
+  assert.deepEqual(warn().map((f) => f.title), ["Paneel N3 liefert dauerhaft weniger"]);
+  assert.match(warn()[0].text, /50 % des Medians der Fläche Nordseite/);
+  // der Abgleich mit dem MPPT bleibt je String
+  assert.equal(m.pvAnalysis(sc).strings.length, 1);
+  assert.equal(m.pvAnalysis(sc).strings[0].panels, 6);
 });

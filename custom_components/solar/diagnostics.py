@@ -42,6 +42,7 @@ async def async_get_config_entry_diagnostics(
         {
             "entities": lambda: entry.runtime_data.entities,
             "settings": lambda: entry.runtime_data.settings,
+            "flaeche": lambda: entry.runtime_data.flaeche,
             "hausbild": lambda: fuer_panel(hass, entry.options),
             "grid": lambda: entry.runtime_data.grid,
             "layout": lambda: entry.runtime_data.data.layout,

@@ -43,3 +43,22 @@ def test_nachts_kein_ausfall() -> None:
     assert not out.lit
     assert out.off == []
     assert out.weakest is None
+
+
+def test_nordseite_wird_nur_mit_sich_verglichen() -> None:
+    sued = [Paneel(f"A{i}", "A", 240.0) for i in range(1, 5)]
+    ohne = lage([*sued, *(Paneel(f"A{i}", "A", 80.0) for i in (14, 15, 16))])
+    assert ohne.weak == ["A14", "A15", "A16"]
+    nord = [Paneel(label, "A", w, "Nordseite") for label, w in (("A14", 80.0), ("A15", 82.0))]
+    out = lage([*sued, *nord, Paneel("A16", "A", 40.0, "Nordseite")])
+    assert out.weak == ["A16"]
+    assert out.off == []
+    assert out.weakest == "A16"
+
+
+def test_nordseite_im_schwachen_licht_kein_ausfall() -> None:
+    """Die Südseite hat schon Licht, die Optimierer im Norden schlafen noch."""
+    sued = [Paneel(f"A{i}", "A", 90.0) for i in range(1, 5)]
+    out = lage([*sued, *(Paneel(f"A{i}", "A", 0.0, "Nordseite") for i in (14, 15, 16))])
+    assert out.lit
+    assert out.off == []

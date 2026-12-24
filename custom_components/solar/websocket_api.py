@@ -58,6 +58,7 @@ def ws_config(
             "settings": coordinator.settings,
             "herkunft": coordinator.herkunft(),
             "bilanz": coordinator.bilanz_entities(),
+            "flaeche": coordinator.flaeche,
             "hausbild": fuer_panel(hass, coordinator.config_entry.options),
             "grid_from_energy_hub": coordinator.grid_from_energy_hub,
         },

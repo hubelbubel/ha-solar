@@ -92,7 +92,7 @@ class OptimiererSensor(SolarEntity, SensorEntity):
 
 
 class SchwaechstesPaneelSensor(SolarEntity, SensorEntity):
-    """Paneel mit dem kleinsten Anteil am Median seines Strings, nur bei Licht."""
+    """Paneel mit dem kleinsten Anteil am Median in String und Dachfläche, nur bei Licht."""
 
     def __init__(self, coordinator: SolarCoordinator) -> None:
         super().__init__(coordinator, "schwaechstes_paneel")

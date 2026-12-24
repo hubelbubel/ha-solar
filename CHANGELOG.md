@@ -5,6 +5,7 @@
 - Neu im Reiter „Jetzt“: das Haus als plastisches Bild, bei Tag und bei Nacht, mit den Live-Werten für Dach, Haus, Netz, Akku und Auto. Tippen auf einen Wert öffnet seinen Sensor.
 - Die Sensoren für Netz, Akku und Wallbox übernimmt Solar aus dem Energy Hub. Ändern oder abschalten: Solar → Zahnrad → „Hausbild mit Live-Werten“.
 - Der Verbrauch des Hauses ist gerechnet: Dach + Netzbezug + Akku-Entladung − Einspeisung − Akku-Ladung − Wallbox.
+- Neu: Paneele auf einer zweiten Dachfläche, etwa der Nordseite, vergleicht Solar nur noch untereinander. So gelten sie nicht mehr als schwach, nur weil sie weniger Sonne haben. Einstellen: Solar → Zahnrad → „Zweite Dachfläche (Nordseite)“.
 
 ## 0.4.0 – 24.12.2026
 

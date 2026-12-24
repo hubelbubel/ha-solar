@@ -132,6 +132,16 @@ ANLAGE_FIELDS: dict[str, tuple[T, T]] = {
         ("Gesamtzähler der Wallbox in kWh. Leer: ohne Wallbox.", "Total wallbox meter in kWh. Empty: no wallbox."),
     ),
 }
+FLAECHE_FIELDS: dict[str, tuple[T, T]] = {
+    "zweite_flaeche_paneele": (
+        ("Paneele auf dieser Fläche", "Panels on this roof area"),
+        ("Etwa die auf der Nordseite. Leer: alle Paneele eines Strings werden miteinander verglichen.", "For example those facing north. Empty: all panels of a string are compared with each other."),
+    ),
+    "zweite_flaeche_name": (
+        ("Name der Fläche", "Name of the area"),
+        ("Steht in Vergleich und Auswertung.", "Shown in comparison and analysis."),
+    ),
+}
 HAUSBILD_FIELDS: dict[str, tuple[T, T]] = {
     "hausbild": (
         ("Hausbild zeigen", "Show the house picture"),
@@ -241,6 +251,7 @@ OPTIONS: dict[str, Any] = {
                 "ersparnis": ("Strompreise und Ersparnis", "Prices and savings"),
                 "anlage": ("Anlagenleistung, Akku und Wallbox", "System size, battery and wallbox"),
                 "hausbild": ("Hausbild mit Live-Werten", "House picture with live values"),
+                "flaeche": ("Zweite Dachfläche (Nordseite)", "Second roof area (north side)"),
                 "anhaengen": ("Ältere Zählerstatistik anhängen", "Append older meter statistics"),
                 "reparieren": ("Zählerstatistik reparieren", "Repair meter statistics"),
             },
@@ -275,6 +286,14 @@ OPTIONS: dict[str, Any] = {
                 "For the “Yield” tab: yield per kWp, the battery’s share of the savings (discharge × price − charge × tariff) and the solar share of the wallbox (estimated hour by hour from the share of house consumption covered by the system).",
             ),
             "fields": "anlage",
+        },
+        "flaeche": {
+            "title": ("Zweite Dachfläche", "Second roof area"),
+            "description": (
+                "Paneele mit anderer Ausrichtung liefern auch ohne Fehler weniger. Hier gewählte Paneele vergleicht Solar nur untereinander, alle anderen ebenso. Das gilt für Kacheln, Vergleich, Auswertung und den Sensor „Schwächstes Paneel“.",
+                "Panels facing another direction yield less without any fault. Solar compares the panels chosen here only with each other, and likewise all others. This applies to tiles, comparison, analysis and the “Weakest panel” sensor.",
+            ),
+            "fields": "flaeche",
         },
         "hausbild": {
             "title": ("Hausbild mit Live-Werten", "House picture with live values"),
@@ -329,6 +348,10 @@ OPTIONS: dict[str, Any] = {
         "kein_ziel": (
             "Es gibt noch keinen Gesamtzähler in Solar.",
             "Solar has no total meter yet.",
+        ),
+        "keine_paneele": (
+            "Solar findet gerade keine Optimierer. Gebraucht wird die Integration tigo_rs485.",
+            "Solar cannot find any optimizers right now. The tigo_rs485 integration is required.",
         ),
     },
 }
@@ -451,6 +474,7 @@ def _fields(kind: str, lang: int) -> tuple[dict[str, str], dict[str, str]]:
         "options": OPTION_FIELDS,
         "anlage": ANLAGE_FIELDS,
         "hausbild": HAUSBILD_FIELDS,
+        "flaeche": FLAECHE_FIELDS,
         "anhaengen": ANHAENGEN_FIELDS,
         "reparieren": REPARIEREN_FIELDS,
     }[kind]

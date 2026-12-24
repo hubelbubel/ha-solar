@@ -60,6 +60,11 @@ ZUSATZ_VORSCHLAG: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
     ),
 }
 
+# Zweite Dachfläche (etwa Nordseite): ihre Paneele werden nur untereinander verglichen
+OPT_FLAECHE_NAME: Final = "zweite_flaeche_name"
+OPT_FLAECHE_PANEELE: Final = "zweite_flaeche_paneele"
+FLAECHE_NAME: Final = "Nordseite"
+
 # Hausbild im Panel: Live-Sensoren. Die Schlüssel heißen wie im Energy Hub, damit dessen
 # Auswahl gilt, solange hier nichts gespeichert ist.
 OPT_HAUSBILD: Final = "hausbild"

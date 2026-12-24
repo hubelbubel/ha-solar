@@ -54,12 +54,15 @@ from .const import (
     ENT_GRID_IMPORT,
     ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
+    FLAECHE_NAME,
     GRID_KEYS,
     GRID_SUGGESTIONS,
     HAUS_ENTITAETEN,
     HAUS_VORZEICHEN,
     INVERTER_FIELDS,
     MAX_PRO_STUNDE,
+    OPT_FLAECHE_NAME,
+    OPT_FLAECHE_PANEELE,
     OPT_HAUSBILD,
     OPT_KOSTEN,
     OPT_KWP,
@@ -305,7 +308,7 @@ class SolarOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["ersparnis", "anlage", "hausbild", "anhaengen", "reparieren"],
+            menu_options=["ersparnis", "anlage", "hausbild", "flaeche", "anhaengen", "reparieren"],
         )
 
     def _ziele(self) -> list[str]:
@@ -456,6 +459,41 @@ class SolarOptionsFlow(OptionsFlowWithReload):
             vorschlag = current.get(key) if key in current else _vorschlag(self.hass, worte)
             fields[_optional(key, vorschlag)] = energie
         return self.async_show_form(step_id="anlage", data_schema=probatio.Schema(fields))
+
+    async def async_step_flaeche(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Paneele einer zweiten Dachfläche, die nur untereinander verglichen werden."""
+        current = self.config_entry.options
+        gewaehlt = [str(label) for label in current.get(OPT_FLAECHE_PANEELE) or []]
+        # ohne laufende Integration (Einrichtung gescheitert) gibt es keinen Coordinator
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        vorhanden = [p["label"] for p in coordinator.layout()["panels"]] if coordinator else []
+        # schon Gewähltes bleibt wählbar, auch wenn der Optimierer gerade fehlt
+        labels = list(dict.fromkeys([*vorhanden, *gewaehlt]))
+        if not labels:
+            return self.async_abort(reason="keine_paneele")
+        if user_input is not None:
+            return self.async_create_entry(
+                data={
+                    **current,
+                    OPT_FLAECHE_PANEELE: user_input.get(OPT_FLAECHE_PANEELE) or [],
+                    OPT_FLAECHE_NAME: str(user_input.get(OPT_FLAECHE_NAME) or "").strip(),
+                }
+            )
+        schema = probatio.Schema(
+            {
+                _optional(OPT_FLAECHE_PANEELE, gewaehlt): SelectSelector(
+                    SelectSelectorConfig(
+                        options=labels, multiple=True, mode=SelectSelectorMode.DROPDOWN
+                    )
+                ),
+                _optional(OPT_FLAECHE_NAME, current.get(OPT_FLAECHE_NAME) or FLAECHE_NAME): (
+                    TextSelector()
+                ),
+            }
+        )
+        return self.async_show_form(step_id="flaeche", data_schema=schema)
 
     async def async_step_hausbild(
         self, user_input: dict[str, Any] | None = None

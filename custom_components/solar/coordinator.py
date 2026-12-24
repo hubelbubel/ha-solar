@@ -36,8 +36,11 @@ from .const import (
     ENT_INV_STATUS,
     ENT_PV_ENERGY_TOTAL,
     ENTITY_KEYS,
+    FLAECHE_NAME,
     OPT_AKKU_ENTLADEN,
     OPT_AKKU_LADEN,
+    OPT_FLAECHE_NAME,
+    OPT_FLAECHE_PANEELE,
     OPT_KOSTEN,
     OPT_KWP,
     OPT_PREISE,
@@ -151,6 +154,15 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
     def settings(self) -> dict[str, str]:
         conf = self.conf
         return {key: str(conf.get(key) or "") for key in SETTING_KEYS}
+
+    @property
+    def flaeche(self) -> dict[str, Any]:
+        """Zweite Dachfläche: Name und Labels ihrer Paneele; ohne Paneele gibt es keine."""
+        conf = self.conf
+        return {
+            "name": str(conf.get(OPT_FLAECHE_NAME) or FLAECHE_NAME),
+            "paneele": [str(label) for label in conf.get(OPT_FLAECHE_PANEELE) or []],
+        }
 
     @property
     def preise(self) -> list[b.Preis]:
@@ -619,8 +631,14 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         if self.unit is not None:
             modbus_ok = await self._async_read_modbus()
         layout = self.layout()
+        zweite = self.flaeche
         paneele = [
-            Paneel(p["label"], p["string"], self._power(p["entities"].get("power")))
+            Paneel(
+                p["label"],
+                p["string"],
+                self._power(p["entities"].get("power")),
+                zweite["name"] if p["label"] in zweite["paneele"] else None,
+            )
             for p in layout["panels"]
         ]
         if self.unit is not None:

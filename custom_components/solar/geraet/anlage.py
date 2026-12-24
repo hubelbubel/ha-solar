@@ -24,11 +24,11 @@ FAULT = {"fehler_behebbar", "fehler_dauerhaft"}
 _FAULT_TEXT = re.compile(r"fehler|fault|error|störung", re.IGNORECASE)
 _OK_TEXT = re.compile(r"netz|grid|normal", re.IGNORECASE)
 
-# Ab diesem Median der Leistung im String gilt „Licht“: erst dann werden Paneele verglichen
+# Ab diesem Median der Leistung einer Gruppe gilt „Licht“: erst dann werden Paneele verglichen
 LIGHT_W = 50.0
 # Optimierer gilt als ausgefallen bis zu dieser Leistung
 DROPOUT_W = 1.0
-# Paneel gilt als schwach unter diesem Anteil am Median im String
+# Paneel gilt als schwach unter diesem Anteil am Median seiner Gruppe
 WEAK_RATIO = 0.8
 
 
@@ -67,6 +67,8 @@ class Paneel:
     label: str
     string: str | None
     power: float | None
+    flaeche: str | None = None
+    """Name der zweiten Dachfläche, None für die Hauptfläche."""
 
 
 @dataclass
@@ -83,14 +85,17 @@ class Lage:
 
 
 def lage(paneele: list[Paneel]) -> Lage:
-    """Optimierer gemeldet, schwächstes Paneel und Ausfälle, je String gegen den Median."""
+    """Optimierer gemeldet, schwächstes Paneel und Ausfälle, gegen den Median der Vergleichsgruppe.
+
+    Verglichen wird je String und Dachfläche: Eine Nordseite liefert auch ohne Fehler weniger.
+    """
     out = Lage(total=len(paneele))
     out.reporting = sum(1 for p in paneele if p.power is not None and p.power > DROPOUT_W)
-    strings: dict[str | None, list[Paneel]] = {}
+    gruppen: dict[tuple[str | None, str | None], list[Paneel]] = {}
     for p in paneele:
-        strings.setdefault(p.string, []).append(p)
+        gruppen.setdefault((p.string, p.flaeche), []).append(p)
     best: tuple[float, str] | None = None
-    for members in strings.values():
+    for members in gruppen.values():
         values = [p.power for p in members if p.power is not None]
         if len(values) < 2:
             continue

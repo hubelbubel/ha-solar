@@ -23,7 +23,7 @@ Einstellungen → Geräte & Dienste → Integration hinzufügen → „Azzurro S
 
 1. **Wechselrichter:** Adresse (etwa `192.168.20.20`), Port 502, Modbus-Adresse 1. Solar liest vor dem Anlegen den Status (Register 1028). Leer lassen, wenn Solar vorhandene Sensoren lesen soll.
 2. **Quellen:** Netzzähler (Bezug und Einspeisung gesamt, vorgeschlagen `sensor.netz_bezug_gesamt` / `sensor.netz_einspeisung_gesamt`, sonst `sensor.stromverbrauch_haus_mt6910_total_in` / `_total_out`), Tigo-Strings an MPPT 1 und 2. Ohne Modbus stehen hier auch die Sensoren des Wechselrichters; ist der Energy Hub eingerichtet, ist seine Auswahl eingetragen.
-3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; Hausbild mit Live-Werten; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
+3. **Optionen** (Eintrag → Zahnrad): Strompreise, Anschaffungskosten, Ersparnis vor der Aufzeichnung; Hausbild mit Live-Werten; zweite Dachfläche; ältere Zählerstatistik anhängen; Zählerstatistik reparieren.
 
 Die Anordnung der Kacheln übernimmt Solar beim ersten Start aus dem Energy Hub.
 
@@ -176,14 +176,16 @@ Schwellen der Auswertung (`PV_LIMITS` im Panel, Setzungen dieses Projekts):
 | Befund | Bedingung |
 |---|---|
 | Tag zählt | mittleres Paneel ≥ 0,15 kWh |
-| dauerhaft schwächer | unter 90 % des Medians im String an ≥ 60 % der Tage |
+| dauerhaft schwächer | unter 90 % des Medians der Vergleichsgruppe an ≥ 60 % der Tage |
 | zeitweise schwächer (Schatten) | in einzelnen Stunden unter 80 %, nur Stunden mit ≥ 15 % der stärksten Stunde |
 | gleichmäßig | alle Paneele ≥ 95 % |
-| Aussetzer | Paneel ≤ 1 W, während die anderen im String ≥ 20 W liefern, ab 2 Stunden |
+| Aussetzer | Paneel ≤ 1 W, während die anderen der Vergleichsgruppe ≥ 20 W liefern, ab 2 Stunden |
 | heiß | Optimierer ≥ 75 °C |
 | Optimierer und Wechselrichter stimmen | Abweichung bis 6 % |
 | Verlust am Wechselrichter | über 12 % weniger als an den Optimierern |
 | Licht auf der Zeitleiste | Anlage > 20 W |
+
+Vergleichsgruppe ist der String. Liegen Paneele auf einer anderen Dachfläche (etwa Nordseite), lassen sie sich unter Optionen → „Zweite Dachfläche“ auswählen und benennen; Solar vergleicht sie dann nur untereinander, die übrigen ebenso. Das gilt für Kacheln, Vergleich, Auswertung, CSV-Export und Entitäten. Der Abgleich mit dem Wechselrichter bleibt je String. Liefert die zweite Fläche als Ganzes nichts, meldet Solar das nicht als Ausfall, weil sie bei tiefer Sonne normal dunkel ist.
 
 ## Entitäten
 
@@ -192,7 +194,7 @@ Am Gerät „PV-Anlage“:
 | Entität | Wert | Schwelle |
 |---|---|---|
 | Optimierer gemeldet | Optimierer über 1 W; Attribute `gesamt`, `ausgefallen` | nur mit tigo_rs485 |
-| Schwächstes Paneel | Label mit dem kleinsten Anteil am Median seines Strings; Attribute `anteil_am_median`, `schwach` (unter 80 %) | nur bei Licht: Median im String ≥ 50 W |
+| Schwächstes Paneel | Label mit dem kleinsten Anteil am Median seiner Vergleichsgruppe; Attribute `anteil_am_median`, `schwach` (unter 80 %) | nur bei Licht: Median der Vergleichsgruppe ≥ 50 W |
 | Status des Wechselrichters | `wartet`, `prueft`, `am_netz`, `notstrom`, `fehler_behebbar`, `fehler_dauerhaft`, `update`, `selbstladung`, `anderer` (Diagnose) | Codes 0–7 von ZCS Azzurro |
 | Problem | an bei Fehler des Wechselrichters (Code 4, 5) oder einem Optimierer ≤ 1 W bei Licht; Attribut `probleme` | wie oben |
 
@@ -281,4 +283,4 @@ Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standor
 
 ## Stand
 
-Version 0.5.0. 67 Python-Tests und 36 Node-Tests.
+Version 0.5.0. 71 Python-Tests und 38 Node-Tests.

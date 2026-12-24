@@ -346,11 +346,33 @@ export function median(values) {
 }
 
 /**
+ * Vergleichsgruppen eines Strings: seine Paneele auf der Hauptfläche und die auf der zweiten Dachfläche.
+ * flaeche: { name, paneele } aus den Optionen; der Name der Hauptfläche ist null.
+ */
+export function pvFlaechen(labels, flaeche = null) {
+  const zweite = new Set(flaeche?.paneele || []);
+  return [
+    { name: null, panels: labels.filter((l) => !zweite.has(l)) },
+    { name: flaeche?.name || "Zweite Fläche", panels: labels.filter((l) => zweite.has(l)) },
+  ].filter((g) => g.panels.length);
+}
+
+/** Vergleichswert je Paneel: Label -> Median seiner Gruppe. value(label) liefert den Wert eines Paneels. */
+export function pvMediane(flaechen, value) {
+  const out = new Map();
+  for (const g of flaechen) {
+    const med = median(g.panels.map(value));
+    for (const label of g.panels) out.set(label, med);
+  }
+  return out;
+}
+
+/**
  * Tigo-Strings mit ihren Paneelen und dem MPPT, an dem sie hängen.
  * Zuordnung aus den Einstellungen (tigo_string_mppt1/2); ohne sie: ein einziger String
  * gehört zu MPPT 1, zwei Strings bei zwei MPPTs in ihrer Reihenfolge.
  */
-export function pvStrings(layout, settings = {}, entities = {}) {
+export function pvStrings(layout, settings = {}, entities = {}, flaeche = null) {
   const panels = layout?.panels || [];
   const names = [];
   for (const s of layout?.strings || []) if (!names.includes(s.name)) names.push(s.name);
@@ -371,7 +393,7 @@ export function pvStrings(layout, settings = {}, entities = {}) {
     if (all.length === 1 && has(1)) all[0].mppt = 1;
     else if (named.length === 2 && all.length === 2 && has(1) && has(2)) [named[0].mppt, named[1].mppt] = [1, 2];
   }
-  return out.filter((s) => s.panels.length);
+  return out.filter((s) => s.panels.length).map((s) => ({ ...s, flaechen: pvFlaechen(s.panels, flaeche) }));
 }
 
 /** So viele Kacheln stehen in einer Zeile, solange noch nichts angeordnet ist. */
@@ -537,7 +559,7 @@ export function pvEnergy(vals, i0, i1, step) {
  * input: { t0, step, n,
  *   panels: [{ label, string, power: [W], powerMin?: [W], tempMax?: [°C] }],
  *   strings: [{ name, mppt, panels: [label], inv?: [W] }], total?: [W] }
- * Liefert je Paneel, String und Tag die Energie und das Verhältnis zum Median im String.
+ * Liefert je Paneel, String und Tag die Energie und das Verhältnis zum Median seiner Vergleichsgruppe (String und Dachfläche, siehe pvFlaechen).
  */
 export function pvAnalysis({ t0, step, n, panels, strings = [], total = null }) {
   const factor = step / 3.6e9;
@@ -568,85 +590,88 @@ export function pvAnalysis({ t0, step, n, panels, strings = [], total = null }) 
   const panelOut = [];
   const stringOut = [];
   for (const s of groups) {
-    const members = s.panels.map((label) => byLabel.get(label)).filter(Boolean);
-    const kwhDays = new Map(members.map((p) => [p.label, sumDays(p.power)]));
-    const med = days.map((_d, i) => median(members.map((p) => kwhDays.get(p.label)[i])));
-    const valid = med.map((m) => isNum(m) && m >= L.dayMinKwh);
-    // Energie je Stunde des Tages, nur an gültigen Tagen
-    const hourly = new Map(members.map((p) => {
-      const e = new Array(24).fill(0);
-      for (let b = 0; b < n; b++) {
-        if (valid[dayIdx[b]] && isNum(p.power[b])) e[new Date(t0 + b * step).getHours()] += p.power[b] * factor;
-      }
-      return [p.label, e];
-    }));
-    const medHour = Array.from({ length: 24 }, (_x, hr) => median(members.map((p) => hourly.get(p.label)[hr])) ?? 0);
-    const peakHour = Math.max(0, ...medHour);
-    for (const p of members) {
-      const kd = kwhDays.get(p.label);
-      let own = 0;
-      let ref = 0;
-      let validDays = 0;
-      let below = 0;
-      const ratios = days.map((_d, i) => {
-        if (!valid[i] || !isNum(kd[i])) return null;
-        own += kd[i];
-        ref += med[i];
-        validDays += 1;
-        const r = kd[i] / med[i];
-        if (r < L.weakRatio) below += 1;
-        return r;
-      });
-      // längster Abschnitt aufeinanderfolgender Stunden unter der Schwelle
-      let run = null;
-      let cur = null;
-      for (let hr = 0; hr < 24; hr++) {
-        const considered = peakHour > 0 && medHour[hr] >= L.shadeHourShare * peakHour;
-        const r = considered ? hourly.get(p.label)[hr] / medHour[hr] : null;
-        if (r !== null && r < L.shadeRatio) {
-          cur = cur ? { ...cur, to: hr + 1, own: cur.own + hourly.get(p.label)[hr], ref: cur.ref + medHour[hr] }
-            : { from: hr, to: hr + 1, own: hourly.get(p.label)[hr], ref: medHour[hr] };
-          if (!run || cur.to - cur.from > run.to - run.from) run = cur;
-        } else {
-          cur = null;
-        }
-      }
-      // Aussetzer: Paneel auf 0 W, während die anderen im String liefern
-      let dropouts = 0;
-      if (members.length >= 3) {
+    for (const g of s.flaechen || pvFlaechen(s.panels)) {
+      const members = g.panels.map((label) => byLabel.get(label)).filter(Boolean);
+      const kwhDays = new Map(members.map((p) => [p.label, sumDays(p.power)]));
+      const med = days.map((_d, i) => median(members.map((p) => kwhDays.get(p.label)[i])));
+      const valid = med.map((m) => isNum(m) && m >= L.dayMinKwh);
+      // Energie je Stunde des Tages, nur an gültigen Tagen
+      const hourly = new Map(members.map((p) => {
+        const e = new Array(24).fill(0);
         for (let b = 0; b < n; b++) {
-          const mine = (p.powerMin || p.power)[b];
-          if (!isNum(mine) || mine > L.dropoutW) continue;
-          const others = median(members.filter((q) => q !== p).map((q) => (q.powerMin || q.power)[b]));
-          if (isNum(others) && others >= L.dropoutOthersW) dropouts += 1;
+          if (valid[dayIdx[b]] && isNum(p.power[b])) e[new Date(t0 + b * step).getHours()] += p.power[b] * factor;
         }
+        return [p.label, e];
+      }));
+      const medHour = Array.from({ length: 24 }, (_x, hr) => median(members.map((p) => hourly.get(p.label)[hr])) ?? 0);
+      const peakHour = Math.max(0, ...medHour);
+      for (const p of members) {
+        const kd = kwhDays.get(p.label);
+        let own = 0;
+        let ref = 0;
+        let validDays = 0;
+        let below = 0;
+        const ratios = days.map((_d, i) => {
+          if (!valid[i] || !isNum(kd[i])) return null;
+          own += kd[i];
+          ref += med[i];
+          validDays += 1;
+          const r = kd[i] / med[i];
+          if (r < L.weakRatio) below += 1;
+          return r;
+        });
+        // längster Abschnitt aufeinanderfolgender Stunden unter der Schwelle
+        let run = null;
+        let cur = null;
+        for (let hr = 0; hr < 24; hr++) {
+          const considered = peakHour > 0 && medHour[hr] >= L.shadeHourShare * peakHour;
+          const r = considered ? hourly.get(p.label)[hr] / medHour[hr] : null;
+          if (r !== null && r < L.shadeRatio) {
+            cur = cur ? { ...cur, to: hr + 1, own: cur.own + hourly.get(p.label)[hr], ref: cur.ref + medHour[hr] }
+              : { from: hr, to: hr + 1, own: hourly.get(p.label)[hr], ref: medHour[hr] };
+            if (!run || cur.to - cur.from > run.to - run.from) run = cur;
+          } else {
+            cur = null;
+          }
+        }
+        // Aussetzer: Paneel auf 0 W, während die anderen im String liefern
+        let dropouts = 0;
+        if (members.length >= 3) {
+          for (let b = 0; b < n; b++) {
+            const mine = (p.powerMin || p.power)[b];
+            if (!isNum(mine) || mine > L.dropoutW) continue;
+            const others = median(members.filter((q) => q !== p).map((q) => (q.powerMin || q.power)[b]));
+            if (isNum(others) && others >= L.dropoutOthersW) dropouts += 1;
+          }
+        }
+        const temps = (p.tempMax || []).filter(isNum);
+        panelOut.push({
+          label: p.label, string: s.name, flaeche: g.name,
+          kwh: kd.reduce((sum, v) => sum + (v ?? 0), 0),
+          kwhDays: kd,
+          ratioDays: ratios,
+          ratio: ref > 0 ? own / ref : null,
+          validDays, below,
+          shade: run ? {
+            from: run.from, to: run.to, ratio: run.ref > 0 ? run.own / run.ref : null,
+            // Anteil am Median in den übrigen Stunden: liegt er hoch, erklärt der Schatten die Einbuße
+            outside: (() => {
+              let own2 = 0;
+              let ref2 = 0;
+              for (let hr = 0; hr < 24; hr++) {
+                if (hr >= run.from && hr < run.to) continue;
+                own2 += hourly.get(p.label)[hr];
+                ref2 += medHour[hr];
+              }
+              return ref2 > 0 ? own2 / ref2 : null;
+            })(),
+          } : null,
+          dropouts, dropoutMin: (dropouts * step) / 60000,
+          tempMax: temps.length ? Math.max(...temps) : null,
+        });
       }
-      const temps = (p.tempMax || []).filter(isNum);
-      panelOut.push({
-        label: p.label, string: s.name,
-        kwh: kd.reduce((sum, v) => sum + (v ?? 0), 0),
-        kwhDays: kd,
-        ratioDays: ratios,
-        ratio: ref > 0 ? own / ref : null,
-        validDays, below,
-        shade: run ? {
-          from: run.from, to: run.to, ratio: run.ref > 0 ? run.own / run.ref : null,
-          // Anteil am Median in den übrigen Stunden: liegt er hoch, erklärt der Schatten die Einbuße
-          outside: (() => {
-            let own2 = 0;
-            let ref2 = 0;
-            for (let hr = 0; hr < 24; hr++) {
-              if (hr >= run.from && hr < run.to) continue;
-              own2 += hourly.get(p.label)[hr];
-              ref2 += medHour[hr];
-            }
-            return ref2 > 0 ? own2 / ref2 : null;
-          })(),
-        } : null,
-        dropouts, dropoutMin: (dropouts * step) / 60000,
-        tempMax: temps.length ? Math.max(...temps) : null,
-      });
     }
+    const members = s.panels.map((label) => byLabel.get(label)).filter(Boolean);
     // Abgleich mit dem MPPT: nur Raster, in denen alle Optimierer des Strings und der MPPT einen Wert haben
     let tigo = 0;
     let inv = 0;
@@ -661,7 +686,6 @@ export function pvAnalysis({ t0, step, n, panels, strings = [], total = null }) 
     }
     stringOut.push({
       name: s.name, mppt: s.mppt ?? null, panels: members.length,
-      medDays: med, validDays: valid.filter(Boolean).length,
       tigoKwh: covered ? tigo : null, invKwh: covered ? inv : null,
       dev: covered && inv >= 1 ? tigo / inv - 1 : null,
     });
@@ -684,7 +708,7 @@ export function pvFindings(a, faults = null) {
   if (!a) return out;
   const L = PV_LIMITS;
   const kwh = (v) => `${nf1.format(v)} kWh`;
-  const where = (p) => (p.string ? ` im String ${p.string}` : "");
+  const where = (p) => (p.flaeche ? ` der Fläche ${p.flaeche}` : p.string ? ` im String ${p.string}` : "");
   if (faults && faults.count > 0) {
     out.push({ tone: "warn", area: "PV", title: "Der Wechselrichter meldete einen Fehler",
       text: `${faults.count}-mal, zusammen ${fmtDur(faults.minutes)}. Den genauen Fehlercode zeigt das Display oder die App des Wechselrichters.` });
@@ -749,7 +773,7 @@ export function pvFindings(a, faults = null) {
   if (rated.length >= 2 && !weak.length && !shaded.length && rated.every((p) => p.ratio >= L.evenRatio)) {
     const low = rated.reduce((x, y) => (y.ratio < x.ratio ? y : x));
     out.push({ tone: "good", area: "PV", title: "Alle Paneele liefern gleichmäßig",
-      text: `Das schwächste, ${low.label}, erreicht ${fmtPct(low.ratio)} des Medians seines Strings.` });
+      text: `Das schwächste, ${low.label}, erreicht ${fmtPct(low.ratio)} des Medians${where(low) || " seines Strings"}.` });
   }
   return out;
 }
@@ -837,7 +861,7 @@ export function buildPvExport({ version, created, t0, step, n, system, panels, a
     "tabellen: anlage, paneele, tage_paneele, tage_anlage; jede beginnt mit '# tabelle: name'",
     "anlage.tigo_*: Summe der Eingangsleistung der Optimierer; wr_*: Messwerte des Wechselrichters",
     "paneele: Zeilen ohne Leistung und ohne Temperatur (Nacht) entfallen; pwm ist der Rohwert 0 bis 255",
-    "tage_paneele.anteil_am_median: Ertrag geteilt durch den Median der Paneele im selben String; leer an Tagen unter "
+    "tage_paneele.anteil_am_median: Ertrag geteilt durch den Median der Paneele im selben String und auf derselben Dachfläche; leer an Tagen unter "
       + `${String(PV_LIMITS.dayMinKwh).replace(".", ",")} kWh je Paneel`,
     "tage_anlage.wr_erzeugung_kwh: Zähler des Wechselrichters, sonst aus der Leistung aufsummiert; abweichung = tigo / wr - 1",
     "tage_anlage: liegt der erste Tag nur zum Teil im Zeitraum, ist er aus der Leistung aufsummiert und die übrigen Zähler bleiben leer",
@@ -2134,7 +2158,7 @@ export class SolarPanel extends HTMLElement {
   }
 
   _pvStrings() {
-    return pvStrings(this._pvLayout, this._cfg?.settings, this._cfg?.entities);
+    return pvStrings(this._pvLayout, this._cfg?.settings, this._cfg?.entities, this._cfg?.flaeche);
   }
 
   async _pvEnsureLayout(force = false) {
@@ -2181,6 +2205,7 @@ export class SolarPanel extends HTMLElement {
       return {
         ...s, members,
         median: median(members.map((p) => p.power)),
+        mediane: pvMediane(s.flaechen, (label) => members.find((p) => p.label === label)?.power ?? null),
         power: sum(members.map((p) => p.power)),
         vout: sum(members.map((p) => p.vout)),
         today: sum(members.map((p) => p.today)),
@@ -2436,10 +2461,12 @@ export class SolarPanel extends HTMLElement {
       else if (anyLight) bits.push(`${awake} von ${v.panels.length} Optimierern melden sich.`);
       const notes = [];
       for (const s of v.strings) {
-        if (!(s.median >= 50)) continue;
         for (const p of s.members) {
+          const med = s.mediane.get(p.label);
+          if (!(med >= 50)) continue;
+          const zweite = s.flaechen.find((g) => g.name && g.panels.includes(p.label));
           if (!isNum(p.power) || p.power <= PV_LIMITS.dropoutW) notes.push([0, `${p.label} liefert gerade nichts.`]);
-          else if (p.power < 0.8 * s.median) notes.push([p.power / s.median, `${p.label} liefert gerade ${fmtPct(1 - p.power / s.median)} weniger als der Median im String.`]);
+          else if (p.power < 0.8 * med) notes.push([p.power / med, `${p.label} liefert gerade ${fmtPct(1 - p.power / med)} weniger als der Median ${zweite ? `der Fläche ${zweite.name}` : "im String"}.`]);
         }
       }
       notes.sort((a, b) => a[0] - b[0]);
@@ -2643,7 +2670,8 @@ export class SolarPanel extends HTMLElement {
   }
 
   /**
-   * Kacheln aus Werten je String: [{ members: [{ label, power, vin?, current?, temp?, today? }], median }].
+   * Kacheln aus Werten je String: [{ members: [{ label, power, vin?, current?, temp?, today? }], mediane }].
+   * mediane: Label -> Median der Vergleichsgruppe, leer ohne Bewertung.
    * at: Uhrzeit als Text, wenn die Werte von der Zeitleiste stammen; null für jetzt.
    */
   _pvPaintTiles(strings, at = null) {
@@ -2658,9 +2686,10 @@ export class SolarPanel extends HTMLElement {
         // Einheit extra, damit sie auf sehr schmalen Kacheln wegfallen kann
         ref.value.replaceChildren(...(r.value !== null ? [r.text, h("small", { class: "u" }, ` ${r.unit}`)] : ["–"]));
         ref.fill.style.height = `${(Math.max(0, r.value ?? 0) / max) * 100}%`;
-        const lit = s.median >= 50;
+        const med = s.mediane?.get(p.label);
+        const lit = med >= 50;
         ref.btn.classList.toggle("off", lit && !(p.power > PV_LIMITS.dropoutW));
-        ref.btn.classList.toggle("low", lit && p.power > PV_LIMITS.dropoutW && p.power < 0.8 * s.median);
+        ref.btn.classList.toggle("low", lit && p.power > PV_LIMITS.dropoutW && p.power < 0.8 * med);
         const electric = [isNum(p.vin) && `${nf1.format(p.vin)} V`, isNum(p.current) && `${nf1.format(p.current)} A`];
         const details = at ? `um ${at}` : [...electric, isNum(p.temp) && fmtC(p.temp), isNum(p.today) && `heute ${fmtKwh(p.today)}`]
           .filter(Boolean).join(", ");
@@ -2789,7 +2818,7 @@ export class SolarPanel extends HTMLElement {
       const members = s.panels.map((label) => ({
         label, power: val("power", label), vin: val("voltage_in", label), current: val("current", label),
       }));
-      return { members, median: median(members.map((p) => p.power)) };
+      return { members, mediane: pvMediane(s.flaechen, (label) => val("power", label)) };
     }), clock);
     $.vTiles.classList.add("past");
     $.vTilesHead.textContent = `Paneele ${at}um ${clock}`;
@@ -2892,21 +2921,27 @@ export class SolarPanel extends HTMLElement {
     const kwh2 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     for (const s of v.strings) {
       const values = s.members.map((p) => ({ label: p.label, kwh: (past ? null : p.today) ?? fromGrid[p.label] ?? null }));
-      const med = median(values.map((x) => x.kwh));
+      const mediane = pvMediane(s.flaechen, (label) => values.find((x) => x.label === label).kwh);
       const max = Math.max(0.001, ...values.map((x) => x.kwh ?? 0));
-      if (v.strings.length > 1) nodes.push(h("p", { class: "rank-head" }, s.name ? `String ${s.name}` : "Ohne String"));
-      nodes.push(h("div", { class: "prank", style: `--rows:${Math.ceil(values.length / 2)}` }, values.map((x) => {
-        const ratio = med > 0 && isNum(x.kwh) ? x.kwh / med : null;
-        const weak = med >= 0.05 && isNum(ratio) && ratio < PV_LIMITS.weakRatio;
-        return h("div", { class: `prow${weak ? " weak" : ""}` },
-          h("span", {}, x.label),
-          h("div", { class: "rank-bar" }, h("i", { class: weak ? "k-warn" : "k-pv", style: `width:${Math.max(0.5, ((x.kwh ?? 0) / max) * 100).toFixed(1)}%` })),
-          h("b", {}, isNum(x.kwh) ? `${kwh2.format(x.kwh)} kWh` : "–"),
-          h("small", {}, isNum(ratio) ? `${fmtPct(ratio)}${weak ? " ↓" : ""}` : ""));
-      })));
+      for (const g of s.flaechen) {
+        const kopf = [v.strings.length > 1 && (s.name ? `String ${s.name}` : "Ohne String"), g.name || (s.flaechen.length > 1 && "Übrige Paneele")].filter(Boolean);
+        if (kopf.length) nodes.push(h("p", { class: "rank-head" }, kopf.join(" · ")));
+        const zeilen = values.filter((x) => g.panels.includes(x.label));
+        nodes.push(h("div", { class: "prank", style: `--rows:${Math.ceil(zeilen.length / 2)}` }, zeilen.map((x) => {
+          const med = mediane.get(x.label);
+          const ratio = med > 0 && isNum(x.kwh) ? x.kwh / med : null;
+          const weak = med >= 0.05 && isNum(ratio) && ratio < PV_LIMITS.weakRatio;
+          return h("div", { class: `prow${weak ? " weak" : ""}` },
+            h("span", {}, x.label),
+            h("div", { class: "rank-bar" }, h("i", { class: weak ? "k-warn" : "k-pv", style: `width:${Math.max(0.5, ((x.kwh ?? 0) / max) * 100).toFixed(1)}%` })),
+            h("b", {}, isNum(x.kwh) ? `${kwh2.format(x.kwh)} kWh` : "–"),
+            h("small", {}, isNum(ratio) ? `${fmtPct(ratio)}${weak ? " ↓" : ""}` : ""));
+        })));
+      }
     }
+    const geteilt = v.strings.some((s) => s.flaechen.some((g) => g.name));
     this.$.vRank.replaceChildren(...nodes,
-      h("p", { class: "foot" }, "Prozent: Anteil am Median der Paneele im selben String. Ein Pfeil markiert Paneele unter 90 %."));
+      h("p", { class: "foot" }, `Prozent: Anteil am Median der Paneele im selben String${geteilt ? " und auf derselben Dachfläche" : ""}. Ein Pfeil markiert Paneele unter 90 %.`));
   }
 
   /* ------------------------------------------------------- Daten für PV */
@@ -3137,7 +3172,7 @@ export class SolarPanel extends HTMLElement {
     for (const [label, arr] of rows) {
       if (!this._pvSel.has(label) && arr.some(isNum)) series.push({ vals: arr, cls: "s-faint", kind: "line", thin: true });
     }
-    if (med.some(isNum)) series.push({ vals: med, cls: "s-outdoor", kind: "line", dash: true, name: strings.length > 1 ? "Median aller Paneele" : "Median", value: metric.fmt(med.findLast(isNum)) });
+    if (med.some(isNum)) series.push({ vals: med, cls: "s-outdoor", kind: "line", dash: true, name: strings.length > 1 || strings.some((s) => s.flaechen.length > 1) ? "Median aller Paneele" : "Median", value: metric.fmt(med.findLast(isNum)) });
     const picked = [...this._pvSel.entries()].sort((a, b) => a[1] - b[1]);
     for (const [label, slot] of picked) {
       const arr = rows.find(([l]) => l === label)?.[1];

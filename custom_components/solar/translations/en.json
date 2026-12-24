@@ -123,6 +123,7 @@
           "ersparnis": "Prices and savings",
           "anlage": "System size, battery and wallbox",
           "hausbild": "House picture with live values",
+          "flaeche": "Second roof area (north side)",
           "anhaengen": "Append older meter statistics",
           "reparieren": "Repair meter statistics"
         }
@@ -172,6 +173,18 @@
           "ent_wallbox_energie": "Total wallbox meter in kWh. Empty: no wallbox."
         }
       },
+      "flaeche": {
+        "title": "Second roof area",
+        "description": "Panels facing another direction yield less without any fault. Solar compares the panels chosen here only with each other, and likewise all others. This applies to tiles, comparison, analysis and the “Weakest panel” sensor.",
+        "data": {
+          "zweite_flaeche_paneele": "Panels on this roof area",
+          "zweite_flaeche_name": "Name of the area"
+        },
+        "data_description": {
+          "zweite_flaeche_paneele": "For example those facing north. Empty: all panels of a string are compared with each other.",
+          "zweite_flaeche_name": "Shown in comparison and analysis."
+        }
+      },
       "hausbild": {
         "title": "House picture with live values",
         "description": "The picture at the top of the “Now” tab shows roof, house, grid, battery and car. The selection of the Energy Hub is suggested if it is set up. Empty fields are left out of the picture.",
@@ -219,7 +232,8 @@
       "angehaengt": "{anzahl} hours from {quelle} now precede {ziel}. Keep only {ziel} in the energy dashboard.",
       "beschaeftigt": "The database is still working through earlier jobs. Try again in a few minutes.",
       "repariert": "{anzahl} hours in {statistik} corrected. The energy dashboard shows it after reloading the page.",
-      "kein_ziel": "Solar has no total meter yet."
+      "kein_ziel": "Solar has no total meter yet.",
+      "keine_paneele": "Solar cannot find any optimizers right now. The tigo_rs485 integration is required."
     }
   },
   "device": {

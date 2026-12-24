@@ -203,7 +203,7 @@ export function paneeleKlasse(m) {
         if (this._pvScrubAt === null) this._pvScrubTo(startRaster(this._pvDay, this._uhr));
         return;
       }
-      this._pvPaintTiles(this._pvStrings().map((s) => ({ members: s.panels.map((label) => ({ label })), median: null })));
+      this._pvPaintTiles(this._pvStrings().map((s) => ({ members: s.panels.map((label) => ({ label })) })));
       this.$.kSub.textContent = nameOf(this._pvDayWord({ set }));
       this._empty("Für diesen Tag ist keine Leistung aufgezeichnet.");
     }
