@@ -1188,6 +1188,23 @@ export function hausWerte({ pv, netz, akku, soc, wallbox }) {
   return out;
 }
 
+/** Alle Entitäts-IDs in beliebig verschachtelten Angaben (Einstellungen, Anordnung der Optimierer). */
+export function entitaetenIn(...quellen) {
+  const ids = new Set();
+  const suche = (x) => {
+    if (typeof x === "string") {
+      if (/^[a-z_]+\.[a-z0-9_]+$/.test(x)) ids.add(x);
+    } else if (x && typeof x === "object") Object.values(x).forEach(suche);
+  };
+  quellen.forEach(suche);
+  return ids;
+}
+
+/** Schreibt nur, was sich geändert hat: Jedes Neuschreiben zeichnet den Bereich neu, am Handy sichtbar beim Scrollen. */
+function setzeText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 /** Tag- oder Nachtbild: Liefert das Dach, ist Tag, sonst entscheidet die Sonne in Home Assistant. */
 export function hausZeit(pv, sonne) {
   return !(pv > HAUS_RUHE_W) && sonne === "below_horizon" ? "nacht" : "tag";
@@ -1199,6 +1216,9 @@ export function hausZahl(w) {
   if (Math.abs(w) < HAUS_RUHE_W) return ["0", "W"];
   return Math.abs(w) < 1000 ? [nf0.format(w), "W"] : [nf2.format(w / 1000), "kW"];
 }
+
+/** So lange nach der letzten Scrollbewegung wird nicht neu gezeichnet. */
+const SCROLL_RUHE_MS = 200;
 
 /** Worauf die Linien zeigen, als Anteil des Bildes (haus-tag.webp und haus-nacht.webp sind deckungsgleich). */
 const HAUS_ZIELE = { akku: [0.715, 0.36], haus: [0.21, 0.7], netz: [0.51, 0.86], auto: [0.678, 0.673] };
@@ -1473,7 +1493,7 @@ th:first-child, td:first-child { text-align: left; }
 .haus-linien circle { fill: var(--ds-gold); }
 .haus-linien circle.hof { opacity: .25; }
 .haus-linien .ruht { opacity: .45; }
-.haus-schild { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 10px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); background: var(--ds-glass); -webkit-backdrop-filter: var(--ds-blur); backdrop-filter: var(--ds-blur); text-align: left; line-height: 1.2; font-size: 13px; color: var(--ink-2); }
+.haus-schild { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 10px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); background: color-mix(in srgb, var(--ds-surface-2) 92%, transparent); text-align: left; line-height: 1.2; font-size: 13px; color: var(--ink-2); }
 button.haus-schild { cursor: pointer; }
 .haus-schild .name { display: flex; align-items: center; gap: 6px; }
 .haus-schild .name svg { flex: none; color: var(--ds-gold-text); }
@@ -1537,6 +1557,7 @@ export class SolarPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this._scrollBis = 0; // bis dahin wird gescrollt und nichts neu gezeichnet
     this._cfg = null; // { version, entities, settings }
     this._day = null; // gezeigter Tag als Mitternacht, null für heute
     this._firstDay = null; // erster Tag mit Daten, null solange unbekannt
@@ -1544,12 +1565,23 @@ export class SolarPanel extends HTMLElement {
   }
 
   set hass(hass) {
+    const alt = this._hass;
     this._hass = hass;
     this.toggleAttribute("hell", hass?.themes?.darkMode === false);
     if (!this._built) this._build();
     if (this._menu) this._menu.hass = hass;
     this._loadConfig();
-    this._queueRender();
+    // Home Assistant meldet jede Änderung im ganzen Haus, oft mehrmals je Sekunde
+    if (this._betrifftSolar(alt, hass)) this._queueRender();
+  }
+
+  _betrifftSolar(alt, neu) {
+    if (!alt?.states || !neu?.states || !this._cfg || !this._pvLayout) return true;
+    if (this._idsAus?.[0] !== this._cfg || this._idsAus?.[1] !== this._pvLayout) {
+      this._idsAus = [this._cfg, this._pvLayout];
+      this._ids = [...entitaetenIn(this._cfg, this._pvLayout), "sun.sun"];
+    }
+    return this._ids.some((id) => alt.states[id] !== neu.states[id]);
   }
 
   set narrow(value) {
@@ -1559,6 +1591,12 @@ export class SolarPanel extends HTMLElement {
 
   connectedCallback() {
     this._clock = setInterval(() => this._queueRender(), 30000);
+    // Während des Scrollens ruht die Anzeige; danach wird einmal mit den neuesten Werten gezeichnet
+    this._onScroll ??= () => {
+      this._scrollBis = Date.now() + SCROLL_RUHE_MS;
+      this._queueRender();
+    };
+    window.addEventListener("scroll", this._onScroll, { capture: true, passive: true });
     // ein früherer Tag ändert sich nicht mehr; nachgeladen wird nur heute
     this._refresh = setInterval(() => { if (this._day === null && this._cfg) this._loadPv(); }, 5 * 60000);
   }
@@ -1566,6 +1604,9 @@ export class SolarPanel extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._clock);
     clearInterval(this._refresh);
+    window.removeEventListener("scroll", this._onScroll, { capture: true });
+    clearTimeout(this._spaeter);
+    this._spaeter = null;
     this._resize?.disconnect();
     this._resizeHaus?.disconnect();
   }
@@ -1685,7 +1726,15 @@ export class SolarPanel extends HTMLElement {
   }
 
   _queueRender() {
-    if (this._raf) return;
+    if (this._raf || this._spaeter) return;
+    const rest = this._scrollBis - Date.now();
+    if (rest > 0) {
+      this._spaeter = setTimeout(() => {
+        this._spaeter = null;
+        this._queueRender();
+      }, rest);
+      return;
+    }
     this._raf = requestAnimationFrame(() => {
       this._raf = null;
       this._renderDay();
@@ -2111,7 +2160,7 @@ export class SolarPanel extends HTMLElement {
     $.panes = {
       now: h("main", { hidden: true },
         ($.vLage = h("section", { class: "lage" }, $.vHeadline, this._buildHaus(settingsHref, nav),
-          h("div", { class: "lage-text" }, $.vSub, $.vFault, $.vNote))),
+          $.vLageText = h("div", { class: "lage-text" }, $.vSub, $.vFault, $.vNote))),
         ($.vTilesWrap = h("section", { hidden: true },
           h("div", { class: "sheet-head" }, $.vTilesHead, $.vTileMetric, $.vResetBtn, $.vArrangeBtn),
           $.vArrangeNote, $.vTiles, $.vDay)),
@@ -2476,11 +2525,7 @@ export class SolarPanel extends HTMLElement {
     if (v.status && !v.status.ok && !v.status.fault && (v.total > 30 || ![0, 1].includes(v.status.code))) {
       bits.push(`Wechselrichter: ${v.status.text}.`);
     }
-    $.vSub.textContent = bits.join(" ");
-    $.vFault.hidden = !v.status?.fault;
-    if (v.status?.fault) {
-      $.vFault.textContent = `Der Wechselrichter meldet einen Fehler: ${v.status.text}${v.status.code !== null ? ` (Code ${v.status.code})` : ""}.`;
-    }
+    this._schreibeLage(bits.join(" "), v);
 
     // Kacheln; solange auf der Zeitleiste eine Uhrzeit gewählt ist, bleiben sie bei deren Werten
     this._pvTodayKwh = today;
@@ -2562,8 +2607,8 @@ export class SolarPanel extends HTMLElement {
     $.hHeute = h("em", {});
     $.hHeuteZeile = h("span", {}, "heute ", $.hHeute);
     $.hBilder = {
-      tag: h("img", { alt: "", width: 1200, height: 1200, decoding: "async" }),
-      nacht: h("img", { alt: "", width: 1200, height: 1200, decoding: "async" }),
+      tag: h("img", { alt: "", width: 1200, height: 1200, decoding: "sync" }),
+      nacht: h("img", { alt: "", width: 1200, height: 1200, decoding: "sync" }),
     };
     $.hBild = h("div", { class: "haus-bild" }, $.hBilder.tag, $.hBilder.nacht);
     $.hLinien = s("svg", { class: "haus-linien", "aria-hidden": "true" });
@@ -2602,15 +2647,15 @@ export class SolarPanel extends HTMLElement {
       const w = werte[key];
       teil.el.hidden = !w;
       if (!w) continue;
-      teil.wert.textContent = w.wert;
-      teil.text.textContent = w.text;
+      setzeText(teil.wert, w.wert);
+      setzeText(teil.text, w.text);
     }
     $.hStand.hidden = !isNum(soc);
     if (isNum(soc)) $.hFuell.style.width = `${Math.min(100, Math.max(0, soc))}%`;
     const [zahl, einheit] = hausZahl(pv);
-    $.hZahl.replaceChildren(zahl, h("small", {}, einheit));
+    if ($.hZahl.textContent !== zahl + einheit) $.hZahl.replaceChildren(zahl, h("small", {}, einheit));
     $.hHeuteZeile.hidden = !isNum(heute);
-    $.hHeute.textContent = fmtKwh(heute);
+    setzeText($.hHeute, fmtKwh(heute));
     $.hReihe.hidden = !["haus", "netz", "auto"].some((key) => werte[key]);
     $.hWahl.hidden = Object.keys(werte).length > 0;
     $.vHaus.classList.toggle("nacht", zeit === "nacht");
@@ -2647,6 +2692,33 @@ export class SolarPanel extends HTMLElement {
         s("circle", { cx: zx.toFixed(1), cy: zy.toFixed(1), r: 3.5 })));
     }
     $.hLinien.replaceChildren(...teile);
+  }
+
+  /**
+   * Satz zur Lage unter dem Hausbild. Seine Länge wechselt mit den Werten und schob die Kacheln darunter hin und her
+   * (Safari gleicht das nicht aus). Deshalb bleibt er stehen, solange er oben aus dem Bild gescrollt ist, und
+   * sein Platz wächst nur und schrumpft erst bei neuer Breite.
+   */
+  _schreibeLage(text, v) {
+    const { $ } = this;
+    const feld = $.vLageText.getBoundingClientRect();
+    if (feld.height && feld.bottom < 0) return;
+    setzeText($.vSub, text);
+    $.vFault.hidden = !v.status?.fault;
+    if (v.status?.fault) {
+      $.vFault.textContent = `Der Wechselrichter meldet einen Fehler: ${v.status.text}${v.status.code !== null ? ` (Code ${v.status.code})` : ""}.`;
+    }
+    const breite = Math.round(feld.width);
+    if (breite !== this._lageBreite) {
+      this._lageBreite = breite;
+      this._lageHoehe = 0;
+      $.vLageText.style.minHeight = "";
+    }
+    const hoehe = breite ? Math.ceil($.vLageText.getBoundingClientRect().height) : 0;
+    if (hoehe > (this._lageHoehe || 0)) {
+      this._lageHoehe = hoehe;
+      $.vLageText.style.minHeight = `${hoehe}px`;
+    }
   }
 
   /** Welche Menge von welchem Gerät kommt, und ob ein gewählter Zähler gerade nicht gilt. */

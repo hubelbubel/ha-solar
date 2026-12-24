@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.5.1 – 24.12.2026
+
+- Behoben: Im Reiter „Jetzt“ sprang die Seite beim Scrollen hin und her. Der Satz unter dem Hausbild wechselte mit den Messwerten seine Länge und verschob alles darunter.
+- Während des Scrollens zeichnet Solar nichts mehr neu; kurz danach stehen die neuesten Werte da. Änderungen fremder Geräte lösen kein Neuzeichnen mehr aus.
+
 ## 0.5.0 – 24.12.2026
 
 - Neu im Reiter „Jetzt“: das Haus als plastisches Bild, bei Tag und bei Nacht, mit den Live-Werten für Dach, Haus, Netz, Akku und Auto. Tippen auf einen Wert öffnet seinen Sensor.

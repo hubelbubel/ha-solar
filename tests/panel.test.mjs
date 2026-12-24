@@ -460,3 +460,10 @@ test("pvAnalysis und pvFindings: Nordseite ohne falsche Befunde, echte Schwäche
   assert.equal(m.pvAnalysis(sc).strings.length, 1);
   assert.equal(m.pvAnalysis(sc).strings[0].panels, 6);
 });
+
+test("entitaetenIn: sammelt Entitäts-IDs, damit fremde Änderungen nichts neu zeichnen", () => {
+  const ids = m.entitaetenIn(
+    { version: "0.5.1", entities: { ent_pv_power: "sensor.pv" }, hausbild: { an: true, entitaeten: { netz: "sensor.netz_leistung" } } },
+    { panels: [{ label: "A1", entities: { power: "sensor.panel_a1_power" } }], grid: { A1: [0, 2] } }, null);
+  assert.deepEqual([...ids], ["sensor.pv", "sensor.netz_leistung", "sensor.panel_a1_power"]);
+});

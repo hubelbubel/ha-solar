@@ -283,4 +283,4 @@ Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standor
 
 ## Stand
 
-Version 0.5.0. 71 Python-Tests und 38 Node-Tests.
+Version 0.5.1. 71 Python-Tests und 39 Node-Tests.
