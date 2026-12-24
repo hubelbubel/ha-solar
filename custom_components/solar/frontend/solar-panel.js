@@ -36,12 +36,12 @@ const tfShortDay = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const fmtW = (v) => (isNum(v) ? `${nf0.format(v)} W` : "–");
-const fmtKw = (v) => (!isNum(v) ? "–" : Math.abs(v) < 1000 ? `${nf0.format(v)} W` : `${nf1.format(v / 1000)} kW`);
+export const fmtKw = (v) => (!isNum(v) ? "–" : Math.abs(v) < 1000 ? `${nf0.format(v)} W` : `${nf1.format(v / 1000)} kW`);
 const fmtKwh = (v) => (isNum(v) ? `${nf1.format(v)} kWh` : "–");
 const fmtC = (v) => (isNum(v) ? `${nf1.format(v)} °C` : "–");
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 // aus „am 17. November“ wird „17. November“, aus „heute“ wird „Heute“
-const nameOf = (word) => (word.startsWith("am ") ? word.slice(3) : cap(word));
+export const nameOf = (word) => (word.startsWith("am ") ? word.slice(3) : cap(word));
 const PV_METRICS = [
   { key: "power", label: "Leistung", unit: "Watt", fmt: (v) => fmtW(v) },
   { key: "voltage_in", label: "Spannung", unit: "Volt", fmt: (v) => (isNum(v) ? `${nf1.format(v)} V` : "–") },
@@ -49,7 +49,7 @@ const PV_METRICS = [
   { key: "temperature", label: "Temperatur", unit: "°C", fmt: (v) => fmtC(v) },
 ];
 
-function h(tag, attrs, ...children) {
+export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
@@ -81,7 +81,7 @@ const dayFrom = (set) => Math.max(0, set.day === null
   ? set.n - Math.round(86400e3 / set.step) : Math.round((set.day - set.t0) / set.step));
 
 /** Gruppe von Umschaltern; genau einer ist gedrückt. items: [[Wert, Text]] */
-function segmented(label, items, selected, onPick) {
+export function segmented(label, items, selected, onPick) {
   const group = h("div", { class: "seg", role: "group", "aria-label": label });
   for (const [value, text] of items) {
     group.append(h("button", {
@@ -1128,7 +1128,7 @@ export function monatIndex(iso) {
   return y * 12 + mo - 1;
 }
 
-const STYLE = `
+export const STYLE = `
 ${TOKENS}
 ${HA_BRIDGE}
 :host {
@@ -1406,7 +1406,7 @@ dialog input[type="radio"] { width: 18px; height: 18px; margin: 2px 0 0; accent-
 
 /* ------------------------------------------------------------------ Panel */
 
-class SolarPanel extends HTMLElement {
+export class SolarPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -1496,17 +1496,7 @@ class SolarPanel extends HTMLElement {
     const $ = this.$;
     this._menu = document.createElement("ha-menu-button");
 
-    // Gezeigter Tag im Kopf
-    const chevron = (d) => s("svg", { viewBox: "0 0 24 24", width: 22, height: 22, "aria-hidden": "true" }, s("path", { d }));
-    $.dayPrev = h("button", { class: "day-step", "aria-label": "Tag davor", title: "Tag davor", onclick: () => this._stepDay(-1) },
-      chevron("M15.41 16.58 10.83 12l4.58-4.59L14 6l-6 6 6 6z"));
-    $.dayNext = h("button", { class: "day-step", "aria-label": "Tag danach", title: "Tag danach", onclick: () => this._stepDay(1) },
-      chevron("M8.59 16.58 13.17 12 8.59 7.41 10 6l6 6-6 6z"));
-    $.dayLabel = h("b", {});
-    $.dayRel = h("small", {});
-    $.dayToday = h("button", { class: "day-today", onclick: () => this._setDay(null) }, "Heute");
-    const daypick = h("div", { class: "daypick", role: "group", "aria-label": "Gezeigter Tag" },
-      $.dayPrev, h("div", { class: "day-label", "aria-live": "polite" }, $.dayLabel, $.dayRel), $.dayNext, $.dayToday);
+    const daypick = this._buildDaypick();
     const gear = h("a", { class: "settings", href: settingsHref, onclick: nav, title: "Einstellungen", "aria-label": "Einstellungen" });
     gear.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
 
@@ -1547,6 +1537,21 @@ class SolarPanel extends HTMLElement {
     this._resize.observe($.vDay);
     this._renderDay();
     this._showTab(this._tab);
+  }
+
+  /** Gezeigter Tag: Pfeile, Tag, „Heute“. Auch die Karte fürs Dashboard (solar-karten.js) benutzt ihn. */
+  _buildDaypick() {
+    const $ = this.$;
+    const chevron = (d) => s("svg", { viewBox: "0 0 24 24", width: 22, height: 22, "aria-hidden": "true" }, s("path", { d }));
+    $.dayPrev = h("button", { class: "day-step", "aria-label": "Tag davor", title: "Tag davor", onclick: () => this._stepDay(-1) },
+      chevron("M15.41 16.58 10.83 12l4.58-4.59L14 6l-6 6 6 6z"));
+    $.dayNext = h("button", { class: "day-step", "aria-label": "Tag danach", title: "Tag danach", onclick: () => this._stepDay(1) },
+      chevron("M8.59 16.58 13.17 12 8.59 7.41 10 6l6 6-6 6z"));
+    $.dayLabel = h("b", {});
+    $.dayRel = h("small", {});
+    $.dayToday = h("button", { class: "day-today", onclick: () => this._setDay(null) }, "Heute");
+    return h("div", { class: "daypick", role: "group", "aria-label": "Gezeigter Tag" },
+      $.dayPrev, h("div", { class: "day-label", "aria-live": "polite" }, $.dayLabel, $.dayRel), $.dayNext, $.dayToday);
   }
 
   _queueRender() {
@@ -2745,12 +2750,17 @@ class SolarPanel extends HTMLElement {
     set.panels[metric] = new Map(panels.map((p) => [p.label, grids[p.entities[metric]] || new Array(set.n).fill(null)]));
   }
 
+  /** Entitäten des Wechselrichters, deren Verlauf geladen wird; die Karte fürs Dashboard lädt weniger. */
+  _pvQuellen() {
+    return this._snap.entities;
+  }
+
   /**
    * Raster für Wechselrichter und Optimierer bis zum Ende des Tages day (null: heute, bis jetzt).
    * metrics: weitere Messgrößen der Paneele außer der Leistung.
    */
   async _pvSet(hours, step, period, metrics = [], day = this._day) {
-    const cfg = this._snap.entities;
+    const cfg = this._pvQuellen();
     const { t0, t1, n } = dayWindow(day, hours, step, Date.now());
     const inv = { total: cfg.ent_pv_power };
     for (const k of [1, 2]) {

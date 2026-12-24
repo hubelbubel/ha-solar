@@ -74,25 +74,79 @@
     "        device_class: energy",
     "        state_class: total_increasing"
   ],
-  "flow": [
+  "attrappen": [
+    "tigo_rs485"
+  ],
+  "flows": [
     {
-      "port": 502,
-      "unit_id": 1
+      "domain": "tigo_rs485",
+      "steps": []
     },
     {
-      "ent_pv_power": "sensor.pv_power",
-      "ent_inv_status": "sensor.azzurro_status",
-      "ent_mppt1_power": "sensor.pv_power",
-      "ent_mppt1_voltage": "sensor.azzurro_pv1_spannung",
-      "ent_mppt1_current": "sensor.azzurro_pv1_strom",
-      "ent_grid_frequency": "sensor.azzurro_netz_frequenz",
-      "ent_pv_energy_today": "sensor.pv_generation_today",
-      "ent_pv_energy_total": "sensor.pv_generation_total",
-      "ent_load_energy_today": "sensor.azzurro_hausverbrauch_heute",
-      "ent_import_energy_today": "sensor.azzurro_netzbezug_heute",
-      "ent_export_energy_today": "sensor.azzurro_netzeinspeisung_heute"
+      "domain": "solar",
+      "wait_for": [
+        "sensor.panel_a16_power",
+        "sensor.pv_power"
+      ],
+      "steps": [
+        {
+          "port": 502,
+          "unit_id": 1
+        },
+        {
+          "ent_pv_power": "sensor.pv_power",
+          "ent_inv_status": "sensor.azzurro_status",
+          "ent_mppt1_power": "sensor.pv_power",
+          "ent_mppt1_voltage": "sensor.azzurro_pv1_spannung",
+          "ent_mppt1_current": "sensor.azzurro_pv1_strom",
+          "ent_grid_frequency": "sensor.azzurro_netz_frequenz",
+          "ent_pv_energy_today": "sensor.pv_generation_today",
+          "ent_pv_energy_total": "sensor.pv_generation_total",
+          "ent_load_energy_today": "sensor.azzurro_hausverbrauch_heute",
+          "ent_import_energy_today": "sensor.azzurro_netzbezug_heute",
+          "ent_export_energy_today": "sensor.azzurro_netzeinspeisung_heute"
+        }
+      ]
     }
   ],
+  "ws_befehle": [
+    "dev/statistik.py"
+  ],
+  "dashboard": {
+    "url_path": "solar-karten",
+    "title": "Karten",
+    "views": [
+      {
+        "title": "Paneele",
+        "path": "paneele",
+        "type": "sections",
+        "max_columns": 2,
+        "sections": [
+          {
+            "type": "grid",
+            "cards": [
+              {
+                "type": "custom:solar-paneele-card"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Klein",
+        "path": "klein",
+        "type": "masonry",
+        "cards": [
+          {
+            "type": "custom:solar-paneele-card",
+            "titel": "Dach Süd",
+            "messgroesse": "voltage_in",
+            "nur_jetzt": true
+          }
+        ]
+      }
+    ]
+  },
   "settle_s": 5,
   "shots": [
     {
@@ -137,6 +191,46 @@
         844
       ],
       "dark": true
+    },
+    {
+      "name": "karte-handy",
+      "path": "/solar-karten/paneele",
+      "size": [
+        390,
+        844
+      ],
+      "dark": true
+    },
+    {
+      "name": "karte-tablet",
+      "path": "/solar-karten/paneele",
+      "size": [
+        820,
+        1180
+      ],
+      "dark": true
+    },
+    {
+      "name": "karte-handy-frueher",
+      "path": "/solar-karten/paneele",
+      "size": [
+        390,
+        844
+      ],
+      "dark": true,
+      "click": [
+        "solar-paneele [aria-label='Tag davor']",
+        "solar-paneele [aria-label='Tag davor']"
+      ],
+      "wait_ms": 7000
+    },
+    {
+      "name": "karte-handy-klein",
+      "path": "/solar-karten/klein",
+      "size": [
+        390,
+        844
+      ]
     }
   ]
 }

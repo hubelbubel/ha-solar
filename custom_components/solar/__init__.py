@@ -43,6 +43,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), True)]
     )
+    # Karten für Dashboards: kleine Datei, die das Panel erst bei Bedarf nachlädt
+    frontend.add_extra_js_url(hass, f"{STATIC_URL}/solar-karten.js?v={VERSION}")
     return True
 
 

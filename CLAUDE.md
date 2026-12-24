@@ -10,6 +10,8 @@ Home-Assistant-Integration „Solar“ (Domain `solar`, per HACS installierbar):
 - `config_flow.py`: Vorbelegung aus den Optionen des Energy Hub, sonst `SUGGESTIONS` (Namen der Azzurro-YAML des Nutzers).
 - `websocket_api.py`: `solar/config`, `solar/layout`, `solar/set_grid`.
 - `frontend/solar-panel.js`: Panel ohne Build, Design „Anthrazit & Gold“ (Tokens `--ds-*` wie `ha-mova-vacuum-card/frontend/src/design.ts`, gemeinsam ändern). Rechenfunktionen als `export function`, getestet in `tests/panel.test.mjs`. Schwellen in `PV_LIMITS`. Reiter per `?tab=`.
+- `frontend/solar-karten.js`: Karten für Dashboards, auf jeder Seite geladen und deshalb klein; lädt `solar-panel.js` erst bei Bedarf und leitet die Ansicht von `SolarPanel` ab. Wer dort `_pv…`-Methoden umbenennt, zieht die Karte nach (`tests/karten.test.mjs`).
+- Sandkasten: `dev/tigo_rs485/` ist eine Attrappe mit 16 Optimierern, `dev/statistik.py` spielt Anordnung und 6 Tage Statistik ein.
 - Solar spricht selbst kein Modbus; der Azzurro kommt über die Modbus-YAML des Nutzers (TCP 192.168.20.20:502, slave 1).
 
 ## Wer und wie

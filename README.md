@@ -120,6 +120,27 @@ Reiter in der schwebenden Leiste unten. Oben im Kopf steht der gezeigte Tag; Tag
 | Auswertung | Befunde der letzten 7 Tage, CSV-Export (4 Tabellen) |
 | Ertrag | Amortisation (Anteil, erspart, offen, voraussichtliches Datum), Kurve der aufaddierten Ersparnis je Monat mit gestrichelter Prognose bis zur Anschaffung, Ersparnis heute, Jahr, 365 Tage, aktueller Preis, Vergleich mit dem Vorjahr, Stromkosten mit und ohne PV, Anteile von Akku und Wallbox, Tabelle je Jahr (Erzeugung, je kWp, Eigenverbrauch, Einspeisung, Quote, Autarkie, Ersparnis) |
 
+### Karte für Dashboards
+
+Dashboard bearbeiten → Karte hinzufügen → „Solar: Paneele“. Eine Ressource muss nicht eingetragen werden, Solar lädt die Karte selbst. Die Anordnung kommt aus dem Panel („Anordnen“).
+
+```yaml
+type: custom:solar-paneele-card
+```
+
+| Option | Werte | Standard |
+|---|---|---|
+| `titel` | Text | `Paneele` |
+| `messgroesse` | `power` (W), `voltage_in` (V), `current` (A): womit die Karte beginnt | `power` |
+| `nur_jetzt` | `true`: nur aktuelle Werte, ohne Zeitleiste und frühere Tage | `false` |
+
+| Bedienung | Wirkung |
+|---|---|
+| Auf der Zeitleiste wischen | Paneele zu dieser Uhrzeit; heute springt die Karte beim Loslassen zurück auf jetzt |
+| Pfeile | ein Tag zurück oder vor, bis zum ersten Tag mit Daten; die Uhrzeit bleibt stehen, beim ersten Mal ist es die Spitze des Tages |
+| Paneel antippen | Sensor des Optimierers |
+| Titel antippen | Solar |
+
 Ablesen in den Diagrammen: Ein Tipp zeigt die Werte und lässt sie stehen, waagrecht wischen verschiebt, ein Tipp auf dieselbe Stelle schließt. Mit der Maus folgt die Ablesung dem Zeiger.
 
 Rechnungen im Reiter Ertrag (je Preisabschnitt mit dem Preis, der damals galt):
@@ -246,4 +267,4 @@ Geschwärzt sind IP- und MAC-Adressen, Zugangsdaten, E-Mail-Adressen und Standor
 
 ## Stand
 
-Version 0.3.5. 61 Python-Tests und 27 Node-Tests.
+Version 0.4.0. 62 Python-Tests und 33 Node-Tests.

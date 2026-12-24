@@ -15,6 +15,8 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
 )
 
+from custom_components.solar.const import VERSION
+
 from .conftest import add_tigo
 
 
@@ -127,6 +129,18 @@ async def test_entladen_entfernt_das_panel(hass: HomeAssistant, loaded: MockConf
     assert await hass.config_entries.async_unload(loaded.entry_id)
     assert loaded.state is ConfigEntryState.NOT_LOADED
     assert "solar" not in hass.data.get("frontend_panels", {})
+
+
+async def test_karte_wird_im_frontend_geladen(
+    hass: HomeAssistant, loaded: MockConfigEntry, hass_client: Any
+) -> None:
+    """Die Karte fürs Dashboard kommt mit der Version in der Adresse und ist abrufbar."""
+    url = f"/solar_static/solar-karten.js?v={VERSION}"
+    assert url in hass.data["frontend_extra_module_url"].urls
+    client = await hass_client()
+    for name in ("solar-karten.js", "solar-panel.js"):
+        response = await client.get(f"/solar_static/{name}?v={VERSION}")
+        assert response.status == 200
 
 
 async def test_diagnose(hass: HomeAssistant, loaded: MockConfigEntry, hass_client: Any) -> None:

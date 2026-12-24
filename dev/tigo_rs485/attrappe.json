@@ -1,0 +1,9 @@
+{
+  "domain": "tigo_rs485",
+  "name": "Tigo (Attrappe für den Sandkasten)",
+  "config_flow": true,
+  "documentation": "https://github.com/hubelbubel/ha-solar",
+  "iot_class": "calculated",
+  "single_config_entry": true,
+  "version": "0.0.1"
+}

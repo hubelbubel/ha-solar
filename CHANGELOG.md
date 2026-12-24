@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.0 – 24.12.2026
+
+- Neu: Karte „Solar: Paneele“ für Dashboards. Sie zeigt jedes Paneel an seinem Platz auf dem Dach, mit Umschalter W/V/A, Zeitleiste über den Tag und Pfeilen für frühere Tage.
+- An einem früheren Tag bleibt die gewählte Uhrzeit stehen, auch beim Weiterblättern. So lassen sich Tage zur selben Uhrzeit vergleichen.
+- Tippen auf ein Paneel öffnet seinen Sensor, Tippen auf den Titel öffnet Solar.
+- Hinzufügen: Dashboard bearbeiten → Karte hinzufügen → „Solar: Paneele“. Nach dem Update Home Assistant neu starten und die App einmal neu laden.
+
 ## 0.3.5 – 22.12.2026
 
 - „Ältere Zählerstatistik anhängen“ geht jetzt auch an die gewählten Zähler für Akku und Wallbox. So lässt sich etwa ein selbst gerechneter Akku-Zähler durch den des Akkus ersetzen, ohne den Verlauf zu verlieren.
