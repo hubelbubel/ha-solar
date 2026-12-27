@@ -467,3 +467,14 @@ test("entitaetenIn: sammelt Entitäts-IDs, damit fremde Änderungen nichts neu z
     { panels: [{ label: "A1", entities: { power: "sensor.panel_a1_power" } }], grid: { A1: [0, 2] } }, null);
   assert.deepEqual([...ids], ["sensor.pv", "sensor.netz_leistung", "sensor.panel_a1_power"]);
 });
+
+test("Kopf: reicht unter die Statusleiste, Tagesauswahl bleibt beim Scrollen darunter", () => {
+  const css = m.STYLE;
+  const kopf = css.match(/^\.bar \{[^}]*\}/m)[0];
+  assert.match(kopf, /--oben: var\(--safe-area-inset-top, 0px\)/);
+  assert.match(kopf, /margin-top: calc\(-1 \* var\(--oben\)\)/);
+  // jede Regel, die den Innenabstand des Kopfes setzt, muss den Rand mitnehmen
+  const abstaende = [...css.matchAll(/^\s*\.bar \{[^}]*padding: ([^;]*);/gm)].map((t) => t[1]);
+  assert.equal(abstaende.length, 2);
+  for (const a of abstaende) assert.match(a, /var\(--oben\)/);
+});

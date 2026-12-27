@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.5.2 – 27.12.2026
+
+- Behoben: In der iPhone-App verschwand die Tagesauswahl beim Scrollen hinter der Statusleiste. Der Kopf mit Tagesauswahl, Menü und Einstellungen bleibt jetzt darunter stehen.
+
 ## 0.5.1 – 24.12.2026
 
 - Behoben: Im Reiter „Jetzt“ sprang die Seite beim Scrollen hin und her. Der Satz unter dem Hausbild wechselte mit den Messwerten seine Länge und verschob alles darunter.

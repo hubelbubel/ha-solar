@@ -1252,8 +1252,10 @@ button, input, select { font: inherit; color: inherit; -webkit-tap-highlight-col
 :focus-visible { outline: 2px solid var(--ds-gold); outline-offset: 2px; }
 a { color: var(--ds-gold-text); }
 
-.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
-  min-height: var(--header-height, 56px); padding: 0 12px;
+/* Home Assistant rückt das Panel um die Statusleiste des Handys ein (--oben). Der Kopf reicht bis unter sie,
+   sonst schöbe er sich beim Scrollen samt Tagesauswahl hinter Uhr und Notch. */
+.bar { --oben: var(--safe-area-inset-top, 0px); position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: calc(var(--header-height, 56px) + var(--oben)); margin-top: calc(-1 * var(--oben)); padding: var(--oben) 12px 0;
   background: var(--ds-glass); -webkit-backdrop-filter: var(--ds-blur); backdrop-filter: var(--ds-blur); color: var(--ink); }
 .bar h1 { flex: 1; margin: 0 0 0 8px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .bar .settings { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink-2); }
@@ -1538,7 +1540,7 @@ dialog input[type="radio"] { width: 18px; height: 18px; margin: 2px 0 0; accent-
 @media (max-width: 600px) {
   main { padding: 12px 12px 20px; }
   section { padding: 16px 14px; }
-  .bar { padding: 4px 8px 6px; }
+  .bar { padding: calc(4px + var(--oben)) 8px 6px; }
   .bar h1 { font-size: 18px; }
   .headline { font-size: 23px; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
