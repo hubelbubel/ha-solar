@@ -7,10 +7,10 @@ neue ID in Solar. Beim Umzug wandert der Verlauf von der alten auf die neue ID.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Any, Final
 
 type Reader = Callable[[int, int], Awaitable[list[int]]]
 
@@ -137,6 +137,18 @@ class Zaehlerschutz:
     def __init__(self) -> None:
         self._gut: dict[str, _Stand] = {}
         self._neu: dict[str, tuple[datetime, _Stand]] = {}  # abgelehnt: seit wann, letzter Stand
+
+    def speicherbar(self) -> dict[str, list[Any]]:
+        """Gute Stände zum Merken über einen Neustart."""
+        return {k: [s.wert, s.zeit.isoformat()] for k, s in self._gut.items()}
+
+    def laden(self, daten: Mapping[str, Any]) -> None:
+        """Gemerkte Stände, damit auch der erste Wert nach einem Neustart geprüft wird."""
+        for key, eintrag in daten.items():
+            try:
+                self._gut[key] = _Stand(float(eintrag[0]), datetime.fromisoformat(eintrag[1]))
+            except (IndexError, KeyError, TypeError, ValueError):
+                continue
 
     def __call__(self, reg: Register, new: float | None, now: datetime) -> float | None:
         """Der Wert, der gelten soll: der neue, sonst der letzte gute (None ohne einen)."""

@@ -117,9 +117,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: SolarConfigEntry) -> bo
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         frontend.async_remove_panel(hass, PANEL_URL)
+        await entry.runtime_data.async_zaehler_sichern()
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SolarConfigEntry) -> None:
     """Löscht die gespeicherte Anordnung mit der Integration."""
-    await SolarCoordinator(hass, entry).store.async_remove()
+    coordinator = SolarCoordinator(hass, entry)
+    await coordinator.store.async_remove()
+    await coordinator.zaehler_store.async_remove()

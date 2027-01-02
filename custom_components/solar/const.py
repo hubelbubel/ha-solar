@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "solar"
-VERSION: Final = "0.5.2"
+VERSION: Final = "0.5.3"
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 # Zähler und Ersparnis aus der Langzeitstatistik: so oft neu gerechnet
 BILANZ_INTERVAL: Final = timedelta(minutes=5)
@@ -18,6 +18,7 @@ STATIC_URL: Final = "/solar_static"
 
 STORE_VERSION: Final = 1
 STORE_KEY: Final = f"{DOMAIN}.daten"
+ZAEHLER_STORE_KEY: Final = f"{DOMAIN}.zaehler"
 
 # Modbus des Wechselrichters (ZCS Azzurro HYD); ohne Adresse liest Solar nur Entitäten
 CONF_HOST: Final = "host"

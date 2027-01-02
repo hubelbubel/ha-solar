@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.5.3 – 02.01.2027
+
+- Behoben: Der Schutz vor falschen Zählerständen des Wechselrichters vergaß beim Neustart die letzten guten Stände. Ein falscher erster Wert konnte deshalb die Statistik verderben. Die Stände werden jetzt gespeichert.
+- Meldet ein Sensor eine unsinnige Zahl („nan“), zählt das wie kein Messwert.
+
 ## 0.5.2 – 27.12.2026
 
 - Behoben: In der iPhone-App verschwand die Tagesauswahl beim Scrollen hinter der Statusleiste. Der Kopf mit Tagesauswahl, Menü und Einstellungen bleibt jetzt darunter stehen.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+import json
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -41,6 +42,16 @@ def test_zaehlerschutz_verwirft_null_und_ruecksprung() -> None:
     assert schutz(heute, 0, _um(12, 1)) == 8.4
     assert schutz(heute, 0, _um(23)) == 0
     assert schutz(REGISTERS_BY_KEY["pv1_leistung"], 0, _um(12)) == 0
+
+
+def test_zaehlerschutz_gilt_auch_nach_einem_neustart() -> None:
+    gesamt = REGISTERS_BY_KEY["erzeugung_gesamt"]
+    vorher = Zaehlerschutz()
+    vorher(gesamt, 14210.3, _um(12))
+    schutz = Zaehlerschutz()
+    schutz.laden({**json.loads(json.dumps(vorher.speicherbar())), "kaputt": ["x"], "leer": None})
+    assert schutz(gesamt, 90_000.0, _um(12, 2)) == 14210.3
+    assert schutz(gesamt, 14210.4, _um(12, 3)) == 14210.4
 
 
 def test_zaehlerschutz_gesamt_faengt_nie_mit_null_an() -> None:

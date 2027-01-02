@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from functools import partial
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ from .const import (
     STORE_KEY,
     STORE_VERSION,
     TIGO_DOMAIN,
+    ZAEHLER_STORE_KEY,
 )
 from .geraet import bilanz as b
 from .geraet.anlage import Lage, Paneel, Status, inverter_status, lage
@@ -99,6 +101,8 @@ def _number(state: str | None, unit: str | None = None) -> float | None:
         value = float(state)
     except ValueError:
         return None
+    if not math.isfinite(value):
+        return None
     factor = {"kw": 1000.0, "mw": 1e6, "wh": 0.001}.get((unit or "").lower(), 1.0)
     return value * factor
 
@@ -121,6 +125,8 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
         self._werte: dict[str, float | None] = {}
         self._modbus_failed = False
         self._schutz = Zaehlerschutz()
+        self.zaehler_store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, ZAEHLER_STORE_KEY)
+        self._speichern_steht_an = False
         self._monoton = b.Monoton()
         self._bilanz_at: datetime | None = None
         self._starts: dict[str, datetime] = {}
@@ -217,6 +223,22 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             await self.store.async_save({"grid": self.grid})
         else:
             self.grid = _valid_grid(stored.get("grid"))
+        self._schutz.laden(await self.zaehler_store.async_load() or {})
+
+    def _zaehler_merken(self) -> None:
+        """Schreibt spätestens nach 5 Minuten; weitere Aufrufe schieben das nicht hinaus."""
+        if not self._speichern_steht_an:
+            self._speichern_steht_an = True
+            self.zaehler_store.async_delay_save(self._zaehler, 300)
+
+    async def async_zaehler_sichern(self) -> None:
+        """Beim Entladen gleich schreiben, sonst überschriebe der Rest später neuere Stände."""
+        if self._speichern_steht_an:
+            await self.zaehler_store.async_save(self._zaehler())
+
+    def _zaehler(self) -> dict[str, Any]:
+        self._speichern_steht_an = False
+        return self._schutz.speicherbar()
 
     async def async_set_grid(self, grid: dict[str, list[int]]) -> None:
         """Plätze der Optimierer im Raster speichern; leer = keine Anordnung."""
@@ -272,6 +294,7 @@ class SolarCoordinator(DataUpdateCoordinator[Daten]):
             if new[reg.key] != gelesen:
                 _LOGGER.debug("%s: %s verworfen, es gilt %s", reg.key, gelesen, new[reg.key])
         self._werte = new
+        self._zaehler_merken()
         return True
 
     def _total(self, quelle: str, entity_id: str) -> float | None:

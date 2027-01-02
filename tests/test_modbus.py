@@ -107,6 +107,27 @@ async def test_zaehler_fallen_nicht_durch_lesefehler(
     assert hass.states.get("sensor.azzurro_erzeugung_gesamt").state == "14211.0"
 
 
+async def test_zaehlerstand_laufend_gemerkt_und_nach_neustart_geprueft(
+    hass: HomeAssistant,
+    modbus_entry: MockConfigEntry,
+    wr: MockModbusUnit,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Auch der erste Wert nach einem Neustart wird am letzten guten Stand gemessen."""
+    await _setup(hass, modbus_entry)
+    for _ in range(31):  # gut 5 Minuten, ohne Beenden
+        await _tick(hass, freezer)
+    assert hass_storage["solar.zaehler"]["data"]["erzeugung_gesamt"][0] == 14210.3
+    wr.holding[1670] = u32(9_000_000)
+    assert await hass.config_entries.async_reload(modbus_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.azzurro_erzeugung_gesamt").state == "14210.3"
+    await hass.config_entries.async_remove(modbus_entry.entry_id)
+    await hass.async_block_till_done()
+    assert "solar.zaehler" not in hass_storage
+
+
 async def test_tageszaehler_um_mitternacht_zurueck(
     hass: HomeAssistant,
     modbus_entry: MockConfigEntry,
